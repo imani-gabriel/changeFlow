@@ -1,0 +1,6 @@
+{
+  "name": "ChangeFlow — Bureau de Change",
+  "description": "Application complète de Bureau de Change : guichet de conversion, historisation des taux, journal des transactions et tableau de bord analytique.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
