@@ -1,18 +1,67 @@
 import type {
+  AgenceRecord,
+  AgenceZoneSummary,
+  AlerteConformiteRecord,
+  AuditLogEntry,
+  AuthStatus,
+  BackupInfo,
+  BillingCycle,
+  CaisseSession,
   CalculEchangeResult,
+  ClientKycRecord,
+  ClientTypeRdc,
+  CoffreMouvementRecord,
   DashboardSummary,
+  DeclarationBccSummary,
   Devise,
+  GeneratedQrKeyPayload,
+  MouvementCaisse,
+  PaiementAbonnementRecord,
+  PaymentOperatorRdc,
+  PermissionCode,
+  PieceIdentiteType,
+  PublicShopShowcase,
+  RapportZSummary,
+  ShopModulesConfig,
+  ShopProfile,
+  ShopUser,
+  SubscriptionPlan,
   TauxEchange,
+  TenantContextSummary,
   TransactionRecord,
+  TransfertInterAgenceRecord,
+  TreasuryOverview,
+  TvDisplayPayload,
+  TypeMouvementCaisse,
+  TypeMouvementCoffre,
+  UserRole,
+  VaultOverview,
 } from '../types/exchange';
 
+// Jeton Bearer conservé uniquement en mémoire JavaScript (jamais dans localStorage/sessionStorage)
+let inMemoryToken: string | null = null;
+
+export function setAuthToken(token: string | null): void {
+  inMemoryToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return inMemoryToken;
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options?.headers as Record<string, string>) ?? {}),
+  };
+
+  if (inMemoryToken) {
+    headers['Authorization'] = `Bearer ${inMemoryToken}`;
+  }
+
   const res = await fetch(url, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options?.headers ?? {}),
-    },
     ...options,
+    headers,
   });
 
   const payload = await res.json().catch(() => ({}));
@@ -23,6 +72,174 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const ApiService = {
+  // Authentification, Clé QR & PIN Opérateur
+  async getAuthStatus(): Promise<AuthStatus> {
+    const res = await request<{ data: AuthStatus }>('/api/auth/status');
+    return res.data;
+  },
+
+  async adminLogin(pin: string): Promise<{ token: string; user: ShopUser }> {
+    const res = await request<{ data: { token: string; user: ShopUser } }>('/api/auth/admin-login', {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+    });
+    setAuthToken(res.data.token);
+    return res.data;
+  },
+
+  async qrLogin(qrKey: string): Promise<{ token: string; user: ShopUser }> {
+    const res = await request<{ data: { token: string; user: ShopUser } }>('/api/auth/qr-login', {
+      method: 'POST',
+      body: JSON.stringify({ qr_key: qrKey }),
+    });
+    setAuthToken(res.data.token);
+    return res.data;
+  },
+
+  async userPinLogin(identifiant: string, pin: string): Promise<{ token: string; user: ShopUser }> {
+    const res = await request<{ data: { token: string; user: ShopUser } }>('/api/auth/user-login', {
+      method: 'POST',
+      body: JSON.stringify({ identifiant, pin }),
+    });
+    setAuthToken(res.data.token);
+    return res.data;
+  },
+
+  async setOwnPin(pin: string): Promise<ShopUser> {
+    const res = await request<{ data: ShopUser }>('/api/auth/set-pin', {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+    });
+    return res.data;
+  },
+
+  async logout(): Promise<void> {
+    try {
+      await request('/api/auth/logout', { method: 'POST' });
+    } finally {
+      setAuthToken(null);
+    }
+  },
+
+  // Contexte Organisation, Quotas & Essai 14j
+  async ownerLogin(
+    email: string,
+    password: string
+  ): Promise<{ token: string; user: ShopUser; organisation: TenantContextSummary | null }> {
+    const res = await request<{
+      data: { token: string; user: ShopUser; organisation: TenantContextSummary | null };
+    }>('/api/auth/owner-login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    setAuthToken(res.data.token);
+    return res.data;
+  },
+
+  async requestSignupOtp(payload: {
+    canal: 'email' | 'whatsapp';
+    destinataire: string;
+    email?: string;
+  }): Promise<{
+    canal: 'email' | 'whatsapp';
+    destinataire: string;
+    expires_at: string;
+    delivery_mode: 'PREVIEW' | 'PROVIDER';
+    preview_code?: string;
+  }> {
+    const res = await request<{
+      data: {
+        canal: 'email' | 'whatsapp';
+        destinataire: string;
+        expires_at: string;
+        delivery_mode: 'PREVIEW' | 'PROVIDER';
+        preview_code?: string;
+      };
+    }>('/api/auth/signup/request-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  async completeSaasSignup(payload: {
+    nom_enseigne: string;
+    proprietaire_nom: string;
+    email: string;
+    telephone: string;
+    password: string;
+    plan_abonnement: SubscriptionPlan;
+    cycle_facturation: BillingCycle;
+    canal: 'email' | 'whatsapp';
+    destinataire: string;
+    otp_code: string;
+    nom_agence: string;
+    code_agence: string;
+    ville: string;
+    commune: string;
+  }): Promise<{
+    token: string;
+    user: ShopUser;
+    organisation: TenantContextSummary | null;
+    agency: AgenceRecord;
+  }> {
+    const res = await request<{
+      data: {
+        token: string;
+        user: ShopUser;
+        organisation: TenantContextSummary | null;
+        agency: AgenceRecord;
+      };
+    }>('/api/auth/signup/complete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    setAuthToken(res.data.token);
+    return res.data;
+  },
+
+  async getOrganisationContext(): Promise<TenantContextSummary | null> {
+    const res = await request<{ data: TenantContextSummary | null }>('/api/organisation/context');
+    return res.data;
+  },
+
+  async getOrganisationPayments(): Promise<PaiementAbonnementRecord[]> {
+    const res = await request<{ data: PaiementAbonnementRecord[] }>('/api/organisation/payments');
+    return res.data;
+  },
+
+  async requestPaymentActivation(payload: {
+    plan_abonnement: SubscriptionPlan;
+    cycle_facturation: BillingCycle;
+    operateur: PaymentOperatorRdc;
+    numero_source: string;
+  }): Promise<PaiementAbonnementRecord> {
+    const res = await request<{ data: PaiementAbonnementRecord }>(
+      '/api/organisation/payment-request',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.data;
+  },
+
+  // Modules activables & Abonnement
+  async getModulesConfig(): Promise<ShopModulesConfig> {
+    const res = await request<{ data: ShopModulesConfig }>('/api/modules');
+    return res.data;
+  },
+
+  async updateModulesConfig(
+    input: Partial<ShopModulesConfig> & { apply_preset?: SubscriptionPlan }
+  ): Promise<ShopModulesConfig> {
+    const res = await request<{ data: ShopModulesConfig }>('/api/modules', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
   // Dashboard
   async getDashboardSummary(): Promise<DashboardSummary> {
     const res = await request<{ data: DashboardSummary }>('/api/dashboard/summary');
@@ -102,7 +319,7 @@ export const ApiService = {
     return res.data;
   },
 
-  // Transactions
+  // Transactions & Extourne
   async getTransactions(filters?: {
     dateDebut?: string;
     dateFin?: string;
@@ -110,6 +327,7 @@ export const ApiService = {
     caissier?: string;
     search?: string;
     limit?: number;
+    idAgence?: number;
   }): Promise<{ data: TransactionRecord[]; caissiers: string[] }> {
     const params = new URLSearchParams();
     if (filters?.dateDebut) params.set('dateDebut', filters.dateDebut);
@@ -118,6 +336,7 @@ export const ApiService = {
     if (filters?.caissier) params.set('caissier', filters.caissier);
     if (filters?.search) params.set('search', filters.search);
     if (filters?.limit) params.set('limit', String(filters.limit));
+    if (filters?.idAgence) params.set('idAgence', String(filters.idAgence));
     const qs = params.toString() ? `?${params.toString()}` : '';
     return request<{ data: TransactionRecord[]; caissiers: string[] }>(`/api/transactions${qs}`);
   },
@@ -128,11 +347,523 @@ export const ApiService = {
     montant_source: string;
     nom_caissier: string;
     nom_client?: string;
+    id_client?: number | null;
+    taux_negocie?: string;
+    frais_commission?: string;
+    motif_taux_negocie?: string;
   }): Promise<TransactionRecord> {
     const res = await request<{ data: TransactionRecord }>('/api/transactions', {
       method: 'POST',
       body: JSON.stringify(input),
     });
     return res.data;
+  },
+
+  async cancelTransaction(id: number, motif: string): Promise<TransactionRecord> {
+    const res = await request<{ data: TransactionRecord }>(`/api/transactions/${id}/annuler`, {
+      method: 'POST',
+      body: JSON.stringify({ motif }),
+    });
+    return res.data;
+  },
+
+  async fetchTransactionPdfBlobUrl(id: number, download = false): Promise<string> {
+    const headers: Record<string, string> = {};
+    if (inMemoryToken) {
+      headers['Authorization'] = `Bearer ${inMemoryToken}`;
+    }
+    const qs = download ? '?download=1' : '';
+    const res = await fetch(`/api/transactions/${id}/pdf${qs}`, { headers });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload?.error || `Impossible de générer le PDF (${res.status})`);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+
+  // Caisse & Trésorerie
+  async getTreasuryOverview(filters?: {
+    idSession?: number;
+    idDevise?: number;
+    idAgence?: number;
+  }): Promise<TreasuryOverview> {
+    const params = new URLSearchParams();
+    if (filters?.idSession) params.set('idSession', String(filters.idSession));
+    if (filters?.idDevise) params.set('idDevise', String(filters.idDevise));
+    if (filters?.idAgence) params.set('idAgence', String(filters.idAgence));
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await request<{ data: TreasuryOverview }>(`/api/treasury/overview${qs}`);
+    return res.data;
+  },
+
+  async openTreasurySession(input: {
+    notes_ouverture?: string;
+    reporter_soldes?: boolean;
+    dotations?: Array<{ id_devise: number; montant: string }>;
+  }): Promise<CaisseSession> {
+    const res = await request<{ data: CaisseSession }>('/api/treasury/open', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  async addTreasuryMovement(input: {
+    id_devise: number;
+    type_mouvement: TypeMouvementCaisse;
+    sens?: 'ENTREE' | 'SORTIE';
+    montant: string;
+    motif: string;
+    reference_liee?: string;
+  }): Promise<MouvementCaisse> {
+    const res = await request<{ data: MouvementCaisse }>('/api/treasury/movements', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  async closeTreasurySession(input: {
+    notes_cloture?: string;
+    billetages?: Array<{
+      id_devise: number;
+      coupures: Array<{ coupure: number; quantite: number }>;
+    }>;
+  }): Promise<CaisseSession> {
+    const res = await request<{ data: CaisseSession }>('/api/treasury/close', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  // Audit & Sauvegarde BDD
+  async getAuditLogs(limit = 120): Promise<AuditLogEntry[]> {
+    const res = await request<{ data: AuditLogEntry[] }>(`/api/audit?limit=${limit}`);
+    return res.data;
+  },
+
+  // Lot 2 : Répertoire Clients & Conformité KYC
+  async getClients(filters?: { search?: string; actif?: boolean }): Promise<ClientKycRecord[]> {
+    const params = new URLSearchParams();
+    if (filters?.search) params.set('search', filters.search);
+    if (filters?.actif) params.set('actif', '1');
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await request<{ data: ClientKycRecord[] }>(`/api/clients${qs}`);
+    return res.data;
+  },
+
+  async getClientById(
+    id: number
+  ): Promise<{ client: ClientKycRecord; transactions: TransactionRecord[] }> {
+    const res = await request<{
+      data: { client: ClientKycRecord; transactions: TransactionRecord[] };
+    }>(`/api/clients/${id}`);
+    return res.data;
+  },
+
+  async createClient(input: {
+    nom_complet: string;
+    type_client: ClientTypeRdc;
+    telephone?: string;
+    email?: string;
+    adresse?: string;
+    type_piece?: PieceIdentiteType;
+    numero_piece?: string;
+    date_expiration_piece?: string;
+    statut_vip?: boolean;
+    bonus_taux_pct?: string;
+    notes?: string;
+    actif?: boolean;
+  }): Promise<ClientKycRecord> {
+    const res = await request<{ data: ClientKycRecord }>('/api/clients', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  async updateClient(
+    id: number,
+    input: Partial<{
+      nom_complet: string;
+      type_client: ClientTypeRdc;
+      telephone: string;
+      email: string;
+      adresse: string;
+      type_piece: PieceIdentiteType;
+      numero_piece: string;
+      date_expiration_piece: string;
+      statut_vip: boolean;
+      bonus_taux_pct: string;
+      notes: string;
+      actif: boolean;
+    }>
+  ): Promise<ClientKycRecord> {
+    const res = await request<{ data: ClientKycRecord }>(`/api/clients/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  // Lot 2 : Alertes Conformité LBC/FT
+  async getComplianceAlerts(statut = 'TOUTES'): Promise<AlerteConformiteRecord[]> {
+    const params = new URLSearchParams();
+    if (statut && statut !== 'TOUTES') params.set('statut', statut);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await request<{ data: AlerteConformiteRecord[] }>(`/api/compliance/alerts${qs}`);
+    return res.data;
+  },
+
+  async resolveComplianceAlert(
+    id: number,
+    input: { statut: 'VERIFIEE' | 'CLASSEE'; note_traitement: string }
+  ): Promise<AlerteConformiteRecord> {
+    const res = await request<{ data: AlerteConformiteRecord }>(
+      `/api/compliance/alerts/${id}/resolve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+    return res.data;
+  },
+
+  // Lot 2 : Rapport Z & Rentabilité
+  async getRapportZ(date?: string): Promise<RapportZSummary> {
+    const qs = date ? `?date=${encodeURIComponent(date)}` : '';
+    const res = await request<{ data: RapportZSummary }>(`/api/reports/rapport-z${qs}`);
+    return res.data;
+  },
+
+  async fetchRapportZPdfBlobUrl(date?: string, download = false): Promise<string> {
+    const headers: Record<string, string> = {};
+    if (inMemoryToken) {
+      headers['Authorization'] = `Bearer ${inMemoryToken}`;
+    }
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    if (download) params.set('download', '1');
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await fetch(`/api/reports/rapport-z/pdf${qs}`, { headers });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload?.error || `Impossible de générer le Rapport Z PDF (${res.status})`);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+
+  async getBackupInfo(): Promise<BackupInfo> {
+    const res = await request<{ data: BackupInfo }>('/api/backup/info');
+    return res.data;
+  },
+
+  async downloadDatabaseBackupBlob(): Promise<{ blobUrl: string; filename: string }> {
+    const headers: Record<string, string> = {};
+    if (inMemoryToken) {
+      headers['Authorization'] = `Bearer ${inMemoryToken}`;
+    }
+    const res = await fetch('/api/backup/download', { headers });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload?.error || `Échec de la sauvegarde (${res.status})`);
+    }
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="([^"]+)"/);
+    const filename = match?.[1] || 'changeflow-backup.sqlite';
+    const blob = await res.blob();
+    return { blobUrl: URL.createObjectURL(blob), filename };
+  },
+
+  // Utilisateurs & Clés QR
+  async getUsers(): Promise<{
+    data: ShopUser[];
+    role_defaults: Record<UserRole, PermissionCode[]>;
+  }> {
+    return request<{
+      data: ShopUser[];
+      role_defaults: Record<UserRole, PermissionCode[]>;
+    }>('/api/users');
+  },
+
+  async createUser(input: {
+    nom_complet: string;
+    identifiant: string;
+    telephone?: string;
+    guichet?: string;
+    role: UserRole;
+    permissions: PermissionCode[];
+    plafond_operation: string;
+    plafond_journalier: string;
+    client_obligatoire_seuil: string;
+    peut_imprimer_duplicata: boolean;
+    actif: boolean;
+    id_agence?: number | null;
+    acces_toutes_agences?: boolean;
+  }): Promise<ShopUser> {
+    const res = await request<{ data: ShopUser }>('/api/users', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  async updateUser(
+    id: number,
+    input: Partial<{
+      nom_complet: string;
+      identifiant: string;
+      telephone: string;
+      guichet: string;
+      role: UserRole;
+      permissions: PermissionCode[];
+      plafond_operation: string;
+      plafond_journalier: string;
+      client_obligatoire_seuil: string;
+      peut_imprimer_duplicata: boolean;
+      actif: boolean;
+      id_agence: number | null;
+      acces_toutes_agences: boolean;
+    }>
+  ): Promise<ShopUser> {
+    const res = await request<{ data: ShopUser }>(`/api/users/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  async generateUserQr(id: number): Promise<GeneratedQrKeyPayload> {
+    const res = await request<{ data: GeneratedQrKeyPayload }>(`/api/users/${id}/qr`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  async resetUserPin(id: number): Promise<ShopUser> {
+    const res = await request<{ data: ShopUser }>(`/api/users/${id}/reset-pin`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  // Fiche Commerciale & Vitrine Publique (RDC)
+  async getPublicShopShowcase(): Promise<PublicShopShowcase> {
+    const res = await request<{ data: PublicShopShowcase }>('/api/shop/public');
+    return res.data;
+  },
+
+  async getShopProfile(): Promise<ShopProfile> {
+    const res = await request<{ data: ShopProfile }>('/api/shop');
+    return res.data;
+  },
+
+  async updateShopProfile(input: Partial<ShopProfile>): Promise<ShopProfile> {
+    const res = await request<{ data: ShopProfile }>('/api/shop', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  async getShopPublicQr(): Promise<{ qr_data_url: string; url: string }> {
+    const res = await request<{ data: { qr_data_url: string; url: string } }>('/api/shop/qr');
+    return res.data;
+  },
+
+  // Lot 3 : Multi-Agences & Transferts Inter-Sites
+  async getAgencies(): Promise<AgenceRecord[]> {
+    const res = await request<{ data: AgenceRecord[] }>('/api/agencies');
+    return res.data;
+  },
+
+  async getAgencySummaries(): Promise<AgenceZoneSummary[]> {
+    const res = await request<{ data: AgenceZoneSummary[] }>('/api/agencies/summary');
+    return res.data;
+  },
+
+  async createAgency(input: {
+    code_agence: string;
+    nom_agence: string;
+    ville?: string;
+    commune?: string;
+    adresse?: string;
+    telephone?: string;
+    responsable?: string;
+    est_siege?: boolean;
+    taux_independant?: boolean;
+    actif?: boolean;
+  }): Promise<AgenceRecord> {
+    const res = await request<{ data: AgenceRecord }>('/api/agencies', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  async updateAgency(
+    id: number,
+    input: Partial<{
+      code_agence: string;
+      nom_agence: string;
+      ville: string;
+      commune: string;
+      adresse: string;
+      telephone: string;
+      responsable: string;
+      est_siege: boolean;
+      taux_independant: boolean;
+      actif: boolean;
+    }>
+  ): Promise<AgenceRecord> {
+    const res = await request<{ data: AgenceRecord }>(`/api/agencies/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  async getAgencyTransfers(): Promise<TransfertInterAgenceRecord[]> {
+    const res = await request<{ data: TransfertInterAgenceRecord[] }>('/api/agencies/transfers');
+    return res.data;
+  },
+
+  async createAgencyTransfer(input: {
+    id_agence_source: number;
+    id_agence_cible: number;
+    id_devise: number;
+    montant: string;
+    motif: string;
+  }): Promise<TransfertInterAgenceRecord> {
+    const res = await request<{ data: TransfertInterAgenceRecord }>('/api/agencies/transfers', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  async resolveAgencyTransfer(
+    id: number,
+    statut: 'RECU' | 'ANNULE',
+    note_reception: string
+  ): Promise<TransfertInterAgenceRecord> {
+    const res = await request<{ data: TransfertInterAgenceRecord }>(
+      `/api/agencies/transfers/${id}/resolve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ statut, note_reception }),
+      }
+    );
+    return res.data;
+  },
+
+  // Lot 3 : Coffre-Fort & Réserves de Devises
+  async getVaultOverview(): Promise<VaultOverview> {
+    const res = await request<{ data: VaultOverview }>('/api/vault/overview');
+    return res.data;
+  },
+
+  async addVaultMovement(input: {
+    id_agence?: number | null;
+    id_devise: number;
+    type_mouvement: TypeMouvementCoffre;
+    sens?: 'ENTREE' | 'SORTIE';
+    montant: string;
+    motif: string;
+    reference_piece?: string;
+  }): Promise<CoffreMouvementRecord> {
+    const res = await request<{ data: CoffreMouvementRecord }>('/api/vault/movements', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  async updateVaultThreshold(
+    idDevise: number,
+    input: { seuil_alerte_bas: string; reserve_cible: string }
+  ): Promise<VaultOverview> {
+    const res = await request<{ data: VaultOverview }>(`/api/vault/thresholds/${idDevise}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  // Lot 3 : Écran TV Cours du Jour
+  async getTvDisplay(): Promise<TvDisplayPayload> {
+    const res = await request<{ data: TvDisplayPayload }>('/api/tv/display');
+    return res.data;
+  },
+
+  async updateTvSettings(input: {
+    message_defilant?: string;
+    spread_pct?: string;
+  }): Promise<TvDisplayPayload> {
+    const res = await request<{ data: TvDisplayPayload }>('/api/tv/settings', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  // Lot 3 : Exports Réglementaires BCC / DGI
+  async getBccSummary(dateDebut?: string, dateFin?: string): Promise<DeclarationBccSummary> {
+    const params = new URLSearchParams();
+    if (dateDebut) params.set('dateDebut', dateDebut);
+    if (dateFin) params.set('dateFin', dateFin);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await request<{ data: DeclarationBccSummary }>(`/api/exports/bcc/summary${qs}`);
+    return res.data;
+  },
+
+  async downloadBccCsvBlob(
+    dateDebut?: string,
+    dateFin?: string
+  ): Promise<{ blobUrl: string; filename: string }> {
+    const headers: Record<string, string> = {};
+    if (inMemoryToken) {
+      headers['Authorization'] = `Bearer ${inMemoryToken}`;
+    }
+    const params = new URLSearchParams();
+    if (dateDebut) params.set('dateDebut', dateDebut);
+    if (dateFin) params.set('dateFin', dateFin);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await fetch(`/api/exports/bcc/csv${qs}`, { headers });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload?.error || `Échec export CSV (${res.status})`);
+    }
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="([^"]+)"/);
+    const filename = match?.[1] || 'Registre-Changes-BCC.csv';
+    const blob = await res.blob();
+    return { blobUrl: URL.createObjectURL(blob), filename };
+  },
+
+  async fetchBccPdfBlobUrl(
+    dateDebut?: string,
+    dateFin?: string,
+    download = false
+  ): Promise<string> {
+    const headers: Record<string, string> = {};
+    if (inMemoryToken) {
+      headers['Authorization'] = `Bearer ${inMemoryToken}`;
+    }
+    const params = new URLSearchParams();
+    if (dateDebut) params.set('dateDebut', dateDebut);
+    if (dateFin) params.set('dateFin', dateFin);
+    if (download) params.set('download', '1');
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await fetch(`/api/exports/bcc/pdf${qs}`, { headers });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload?.error || `Impossible de générer le PDF BCC (${res.status})`);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
   },
 };

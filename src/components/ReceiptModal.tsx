@@ -1,14 +1,15 @@
 import { X } from 'lucide-react';
 import { useEffect } from 'react';
-import type { TransactionRecord } from '../types/exchange';
+import type { ShopProfile, TransactionRecord } from '../types/exchange';
 import { ReceiptCard } from './ReceiptCard';
 
 interface ReceiptModalProps {
   transaction: TransactionRecord | null;
+  shopProfile?: ShopProfile | null;
   onClose: () => void;
 }
 
-export function ReceiptModal({ transaction, onClose }: ReceiptModalProps) {
+export function ReceiptModal({ transaction, shopProfile, onClose }: ReceiptModalProps) {
   useEffect(() => {
     if (!transaction) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -40,7 +41,7 @@ export function ReceiptModal({ transaction, onClose }: ReceiptModalProps) {
         >
           <X className="w-4 h-4" />
         </button>
-        <ReceiptCard transaction={transaction} printable />
+        <ReceiptCard transaction={transaction} shopProfile={shopProfile} printable />
       </div>
     </div>
   );

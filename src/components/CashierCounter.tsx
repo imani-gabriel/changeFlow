@@ -1,31 +1,49 @@
-import { AlertCircle, ArrowLeftRight, Calculator, CheckCircle2, ReceiptText } from 'lucide-react';
+import { AlertCircle, ArrowLeftRight, Calculator, CheckCircle2, ReceiptText, SlidersHorizontal, Star } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiService } from '../services/api';
-import type { CalculEchangeResult, Devise, TransactionRecord } from '../types/exchange';
+import type {
+  CalculEchangeResult,
+  ClientKycRecord,
+  Devise,
+  ShopModulesConfig,
+  ShopProfile,
+  ShopUser,
+  TransactionRecord,
+} from '../types/exchange';
 import { formatDateTimeFr, formatMoney } from '../utils/format';
 import { ReceiptCard } from './ReceiptCard';
 
 interface CashierCounterProps {
   initialSourceId?: number;
   initialTargetId?: number;
-  defaultCashier?: string;
+  currentUser: ShopUser;
+  modules: ShopModulesConfig;
+  shopProfile?: ShopProfile | null;
   onNavigateToRates: (sourceId?: number, targetId?: number) => void;
 }
-
-const DEFAULT_CAISSIERS = ['K. Mutombo', 'A. Mbuyi', 'J. Kabongo'];
 
 export function CashierCounter({
   initialSourceId,
   initialTargetId,
-  defaultCashier,
+  currentUser,
+  modules,
+  shopProfile,
   onNavigateToRates,
 }: CashierCounterProps) {
   const [devises, setDevises] = useState<Devise[]>([]);
+  const [kycClients, setKycClients] = useState<ClientKycRecord[]>([]);
+  const [selectedClientId, setSelectedClientId] = useState<number>(0);
+
   const [sourceId, setSourceId] = useState<number>(0);
   const [targetId, setTargetId] = useState<number>(0);
   const [montant, setMontant] = useState<string>('');
-  const [caissier, setCaissier] = useState<string>(defaultCashier || DEFAULT_CAISSIERS[0]);
+  const caissier = currentUser.nom_complet;
   const [client, setClient] = useState<string>('');
+
+  const [showNegotiatedPanel, setShowNegotiatedPanel] = useState(false);
+  const [tauxNegocie, setTauxNegocie] = useState<string>('');
+  const [fraisCommission, setFraisCommission] = useState<string>('');
+  const [motifNegocie, setMotifNegocie] = useState<string>('');
 
   const [loadingDevises, setLoadingDevises] = useState(true);
   const [calculating, setCalculating] = useState(false);
@@ -71,6 +89,36 @@ export function CashierCounter({
     };
   }, [initialSourceId, initialTargetId]);
 
+  useEffect(() => {
+    if (!modules.repertoire_clients_kyc) {
+      setKycClients([]);
+      return;
+    }
+    ApiService.getClients({ actif: true })
+      .then(setKycClients)
+      .catch(() => setKycClients([]));
+  }, [modules.repertoire_clients_kyc]);
+
+  const selectedKycClient = kycClients.find((c) => c.id_client === selectedClientId);
+
+  const handleSelectKycClient = (idVal: number) => {
+    setSelectedClientId(idVal);
+    const found = kycClients.find((c) => c.id_client === idVal);
+    if (found) {
+      setClient(found.nom_complet);
+      if (modules.frais_taux_negocie && found.statut_vip && Number(found.bonus_taux_pct) > 0 && preview) {
+        const std = Number(preview.taux_standard || preview.taux_conversion);
+        const vipRate = (std * (1 + Number(found.bonus_taux_pct) / 100)).toFixed(6);
+        setTauxNegocie(vipRate);
+        setMotifNegocie(`Tarif VIP (+${found.bonus_taux_pct}%)`);
+        setShowNegotiatedPanel(true);
+        setIsPreviewStale(true);
+      }
+    } else {
+      setClient('');
+    }
+  };
+
   const handleSwap = () => {
     setSourceId(targetId);
     setTargetId(sourceId);
@@ -96,7 +144,43 @@ export function CashierCounter({
     setCalculating(true);
     try {
       const result = await ApiService.calculateExchange(sourceId, targetId, montant);
-      setPreview(result);
+      let effectiveRate = Number(result.taux_conversion);
+      let stdRate = result.taux_conversion;
+
+      if (
+        modules.frais_taux_negocie &&
+        selectedKycClient?.statut_vip &&
+        Number(selectedKycClient.bonus_taux_pct) > 0 &&
+        !tauxNegocie.trim()
+      ) {
+        const vipComputed = (effectiveRate * (1 + Number(selectedKycClient.bonus_taux_pct) / 100)).toFixed(6);
+        setTauxNegocie(vipComputed);
+        setMotifNegocie(`Tarif VIP (+${selectedKycClient.bonus_taux_pct}%)`);
+        setShowNegotiatedPanel(true);
+        effectiveRate = Number(vipComputed);
+      } else if (modules.frais_taux_negocie && tauxNegocie.trim()) {
+        const customNum = Number(tauxNegocie.replace(',', '.'));
+        if (Number.isFinite(customNum) && customNum > 0) {
+          effectiveRate = customNum;
+        }
+      }
+
+      const feeNum =
+        modules.frais_taux_negocie && fraisCommission.trim()
+          ? Math.max(0, Number(fraisCommission.replace(',', '.')) || 0)
+          : 0;
+
+      const srcNum = Number(result.montant_source);
+      const netTarget = Math.max(0, srcNum * effectiveRate - feeNum);
+
+      setPreview({
+        ...result,
+        taux_standard: stdRate,
+        taux_applique: effectiveRate.toFixed(6),
+        taux_conversion: effectiveRate.toFixed(6),
+        frais_commission: feeNum.toFixed(2),
+        montant_cible: netTarget.toFixed(2),
+      });
       setIsPreviewStale(false);
     } catch (err) {
       setPreview(null);
@@ -132,6 +216,12 @@ export function CashierCounter({
         montant_source: montant,
         nom_caissier: caissier,
         nom_client: client.trim() || 'Client Comptoir',
+        id_client: modules.repertoire_clients_kyc && selectedClientId > 0 ? selectedClientId : null,
+        taux_negocie: modules.frais_taux_negocie && tauxNegocie.trim() ? tauxNegocie.trim() : undefined,
+        frais_commission:
+          modules.frais_taux_negocie && fraisCommission.trim() ? fraisCommission.trim() : undefined,
+        motif_taux_negocie:
+          modules.frais_taux_negocie && motifNegocie.trim() ? motifNegocie.trim() : undefined,
       });
       setReceipt(tx);
       setPreview({
@@ -142,6 +232,9 @@ export function CashierCounter({
         symbole_cible: tx.symbole_cible,
         montant_source: tx.montant_source,
         taux_conversion: tx.taux_conversion,
+        taux_standard: tx.taux_standard,
+        taux_applique: tx.taux_applique,
+        frais_commission: tx.frais_commission,
         montant_cible: tx.montant_cible,
         date_effet: tx.date_effet_taux,
       });
@@ -156,6 +249,11 @@ export function CashierCounter({
   const handleResetCounter = () => {
     setMontant('');
     setClient('');
+    setSelectedClientId(0);
+    setTauxNegocie('');
+    setFraisCommission('');
+    setMotifNegocie('');
+    setShowNegotiatedPanel(false);
     setPreview(null);
     setReceipt(null);
     setError(null);
@@ -199,23 +297,25 @@ export function CashierCounter({
                 htmlFor="caissier-input"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
               >
-                Caissier en service
+                Opérateur connecté ({currentUser.guichet})
               </label>
               <input
                 id="caissier-input"
-                list="caissiers-list"
                 type="text"
                 value={caissier}
-                onChange={(e) => setCaissier(e.target.value)}
-                required
-                placeholder="Nom du caissier"
-                className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                readOnly
+                className="w-full h-10 px-3 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 focus:outline-none"
               />
-              <datalist id="caissiers-list">
-                {DEFAULT_CAISSIERS.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
+              {currentUser.role !== 'ADMIN' && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  Plafond :{' '}
+                  {Number(currentUser.plafond_operation) === 0
+                    ? 'Illimité'
+                    : `${formatMoney(currentUser.plafond_operation)} USD`}
+                  {Number(currentUser.client_obligatoire_seuil) > 0 &&
+                    ` · KYC ≥ ${formatMoney(currentUser.client_obligatoire_seuil)} USD`}
+                </p>
+              )}
             </div>
 
             <div>
@@ -223,16 +323,45 @@ export function CashierCounter({
                 htmlFor="client-input"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
               >
-                Client <span className="text-slate-400 font-normal">(optionnel)</span>
+                Client{' '}
+                <span className="text-slate-400 font-normal">
+                  (obligatoire ≥ {formatMoney(currentUser.client_obligatoire_seuil)} USD)
+                </span>
               </label>
+
+              {modules.repertoire_clients_kyc && kycClients.length > 0 && (
+                <select
+                  aria-label="Sélectionner un client KYC enregistré"
+                  value={selectedClientId}
+                  onChange={(e) => handleSelectKycClient(Number(e.target.value))}
+                  className="w-full h-9 px-2.5 mb-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                >
+                  <option value={0}>Client Comptoir / Saisie libre...</option>
+                  {kycClients.map((c) => (
+                    <option key={c.id_client} value={c.id_client}>
+                      {c.nom_complet}
+                      {c.statut_vip ? ` [VIP +${c.bonus_taux_pct}%]` : ''}
+                      {c.numero_piece ? ` · ${c.numero_piece}` : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <input
                 id="client-input"
                 type="text"
                 value={client}
+                readOnly={Boolean(selectedKycClient)}
                 onChange={(e) => setClient(e.target.value)}
                 placeholder="Client Comptoir"
-                className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1EA8E7]/40 focus:border-[#1EA8E7] read-only:bg-slate-50 dark:read-only:bg-slate-900"
               />
+              {selectedKycClient && (
+                <p className="text-[11px] text-[#1EA8E7] mt-1 flex items-center gap-1">
+                  {selectedKycClient.statut_vip && <Star className="w-3 h-3" />}
+                  KYC : {selectedKycClient.numero_piece || 'Pièce non saisie'}
+                </p>
+              )}
             </div>
           </div>
 
@@ -333,6 +462,71 @@ export function CashierCounter({
               </span>
             </div>
           </div>
+
+          {/* Lot 2 : Option Taux Négocié / Commission guichet */}
+          {modules.frais_taux_negocie && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowNegotiatedPanel((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1EA8E7] hover:underline cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                {showNegotiatedPanel
+                  ? 'Masquer taux préférentiel & frais'
+                  : 'Appliquer un taux préférentiel VIP ou des frais guichet'}
+              </button>
+
+              {showNegotiatedPanel && (
+                <div className="mt-3 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Taux négocié (optionnel)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={tauxNegocie}
+                      onChange={(e) => {
+                        setTauxNegocie(e.target.value);
+                        if (preview) setIsPreviewStale(true);
+                      }}
+                      placeholder={preview?.taux_standard ?? 'Taux officiel'}
+                      className="w-full h-9 px-2.5 font-mono-tabular text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Frais ({targetCurrency?.code_devise ?? 'Cible'})
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={fraisCommission}
+                      onChange={(e) => {
+                        setFraisCommission(e.target.value);
+                        if (preview) setIsPreviewStale(true);
+                      }}
+                      placeholder="0.00"
+                      className="w-full h-9 px-2.5 font-mono-tabular text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Motif tarifaire
+                    </label>
+                    <input
+                      type="text"
+                      value={motifNegocie}
+                      onChange={(e) => setMotifNegocie(e.target.value)}
+                      placeholder="Ex: Gros volume / Client VIP"
+                      className="w-full h-9 px-2.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Alerte Erreur (ex: Taux non configuré) */}
           {error && (
@@ -436,7 +630,12 @@ export function CashierCounter({
                   {receipt.reference}
                 </span>
               </div>
-              <ReceiptCard transaction={receipt} printable onNewOperation={handleResetCounter} />
+              <ReceiptCard
+                transaction={receipt}
+                shopProfile={shopProfile}
+                printable
+                onNewOperation={handleResetCounter}
+              />
             </div>
           ) : (
             <div className="acorn-card bg-white dark:bg-[#1E222A] border border-slate-200/60 dark:border-slate-800 rounded-2xl p-8 text-center">

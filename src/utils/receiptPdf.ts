@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import type { TransactionRecord } from '../types/exchange';
+import type { ShopProfile, TransactionRecord } from '../types/exchange';
 import { formatDateTimeFr, formatMoney } from './format';
 
 function pdfSafe(text: string): string {
@@ -22,7 +22,10 @@ function drawDashedLine(doc: jsPDF, x1: number, x2: number, y: number): void {
   }
 }
 
-export function buildReceiptPdfDoc(transaction: TransactionRecord): jsPDF {
+export function buildReceiptPdfDoc(
+  transaction: TransactionRecord,
+  shop?: ShopProfile | null
+): jsPDF {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -31,11 +34,37 @@ export function buildReceiptPdfDoc(transaction: TransactionRecord): jsPDF {
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const cardX = 12;
-  const cardY = 14;
+  const cardY = 12;
   const cardW = pageWidth - cardX * 2;
   const pad = 8;
   const leftX = cardX + pad;
   const rightX = cardX + cardW - pad;
+
+  const shopName = shop?.nom_commercial || 'ChangeFlow';
+  const shopLocation = [shop?.adresse_physique, shop?.commune, shop?.ville]
+    .filter(Boolean)
+    .join(', ');
+  const legalParts = [
+    shop?.rccm ? `RCCM: ${shop.rccm}` : '',
+    shop?.id_nat ? `ID.NAT: ${shop.id_nat}` : '',
+    shop?.nif ? `NIF: ${shop.nif}` : '',
+    shop?.agrement_bcc ? `Agr. BCC: ${shop.agrement_bcc}` : '',
+  ].filter(Boolean);
+  const contactLine = [shop?.telephone, shop?.email].filter(Boolean).join(' · ');
+
+  const subtitleText = pdfSafe(
+    [shopLocation || 'Bureau de Change Agréé · Justificatif Client', contactLine]
+      .filter(Boolean)
+      .join(' · ')
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  const wrappedSubtitle = doc.splitTextToSize(subtitleText, cardW - pad * 2) as string[];
+
+  const legalLine = legalParts.length > 0 ? pdfSafe(legalParts.join(' | ')) : '';
+  const wrappedLegal = legalLine
+    ? (doc.splitTextToSize(legalLine, cardW - pad * 2) as string[])
+    : [];
 
   const footerNote = pdfSafe(
     `Opération validée et archivée au taux officiel en vigueur (${formatDateTimeFr(
@@ -46,7 +75,9 @@ export function buildReceiptPdfDoc(transaction: TransactionRecord): jsPDF {
   doc.setFontSize(8);
   const wrappedFooter = doc.splitTextToSize(footerNote, cardW - pad * 2) as string[];
 
-  const cardH = 114 + wrappedFooter.length * 4;
+  const extraSubH = Math.max(0, wrappedSubtitle.length - 1) * 3.5;
+  const extraLegalH = wrappedLegal.length > 0 ? wrappedLegal.length * 3.5 + 2 : 0;
+  const cardH = 116 + extraSubH + extraLegalH + wrappedFooter.length * 4;
 
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(226, 232, 240);
@@ -58,7 +89,7 @@ export function buildReceiptPdfDoc(transaction: TransactionRecord): jsPDF {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(30, 168, 231);
-  doc.text('ChangeFlow', leftX, y);
+  doc.text(pdfSafe(shopName), leftX, y);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
@@ -77,11 +108,21 @@ export function buildReceiptPdfDoc(transaction: TransactionRecord): jsPDF {
 
   y += 4.5;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
+  doc.setFontSize(7.5);
   doc.setTextColor(100, 116, 139);
-  doc.text(pdfSafe('Bureau de Change Agréé · Justificatif Client'), leftX, y);
+  doc.text(wrappedSubtitle, leftX, y);
+  y += wrappedSubtitle.length * 3.5;
 
-  y += 5.5;
+  if (wrappedLegal.length > 0) {
+    y += 0.5;
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(71, 85, 105);
+    doc.text(wrappedLegal, leftX, y);
+    y += wrappedLegal.length * 3.5;
+  }
+
+  y += 2.5;
   drawDashedLine(doc, leftX, rightX, y);
 
   const rows: Array<{ label: string; value: string; mono?: boolean; bold?: boolean }> = [
@@ -183,8 +224,11 @@ export function getReceiptPdfFilename(transaction: TransactionRecord): string {
   return `Recu-${safeRef}.pdf`;
 }
 
-export function downloadReceiptPdf(transaction: TransactionRecord): string {
-  const doc = buildReceiptPdfDoc(transaction);
+export function downloadReceiptPdf(
+  transaction: TransactionRecord,
+  shop?: ShopProfile | null
+): string {
+  const doc = buildReceiptPdfDoc(transaction, shop);
   const filename = getReceiptPdfFilename(transaction);
   const blobUrl = doc.output('bloburl');
   try {

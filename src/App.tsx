@@ -1,27 +1,72 @@
 import {
   ArrowLeftRight,
   BarChart3,
+  Building2,
   Coins,
+  Contact,
+  FileBarChart2,
   FileSpreadsheet,
+  Globe,
+  KeyRound,
+  LogOut,
   Menu,
   Moon,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
+  QrCode,
   Sun,
   TrendingUp,
+  Tv,
   UserCheck,
+  Users,
+  Vault,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
+import { AuthGate } from './components/AuthGate';
 import { CashierCounter } from './components/CashierCounter';
+import { ClientsKycManager } from './components/ClientsKycManager';
+import { ComplianceReportsManager } from './components/ComplianceReportsManager';
 import { CurrencyManager } from './components/CurrencyManager';
+import { Lot3OperationsHub } from './components/Lot3OperationsHub';
+import { OnboardingSimulation } from './components/OnboardingSimulation';
+import { PublicShopShowcase } from './components/PublicShopShowcase';
+import { QrScannerModal } from './components/QrScannerPanel';
 import { RateManager } from './components/RateManager';
 import { ReceiptModal } from './components/ReceiptModal';
+import { SetPinModal } from './components/SetPinModal';
+import { ShopProfileManager } from './components/ShopProfileManager';
+import { SubscriptionBanner } from './components/SubscriptionBanner';
 import { TransactionJournal } from './components/TransactionJournal';
-import type { TransactionRecord } from './types/exchange';
+import { TreasuryManager } from './components/TreasuryManager';
+import { TvRateBoard } from './components/TvRateBoard';
+import { UserOverviewManager } from './components/UserOverviewManager';
+import { ApiService } from './services/api';
+import type {
+  AuthStatus,
+  ModuleKey,
+  PermissionCode,
+  ShopModulesConfig,
+  ShopProfile,
+  ShopUser,
+  TenantContextSummary,
+  TransactionRecord,
+} from './types/exchange';
 
-type ViewId = 'dashboard' | 'caisse' | 'journal' | 'taux' | 'devises';
+type ViewId =
+  | 'dashboard'
+  | 'caisse'
+  | 'tresorerie'
+  | 'journal'
+  | 'clients'
+  | 'rapports'
+  | 'reseau-bcc'
+  | 'taux'
+  | 'devises'
+  | 'mon-shop'
+  | 'utilisateurs';
 
 interface NavItem {
   id: ViewId;
@@ -29,7 +74,31 @@ interface NavItem {
   section: 'Exploitation' | 'Administration';
   breadcrumbParent: string;
   icon: typeof BarChart3;
+  requiredPermission?: PermissionCode;
+  requiredAnyPermissions?: PermissionCode[];
+  requiredModule?: ModuleKey;
+  requiredAnyModules?: ModuleKey[];
 }
+
+const DEFAULT_MODULES: ShopModulesConfig = {
+  plan_abonnement: 'ENTREPRISE',
+  caisse_tresorerie: true,
+  controle_solde_strict: true,
+  billetage_cloture: true,
+  extourne_annulation: true,
+  pin_operateur: true,
+  sauvegarde_bdd: true,
+  vitrine_publique: true,
+  repertoire_clients_kyc: true,
+  frais_taux_negocie: true,
+  alertes_conformite_aml: true,
+  comptabilite_rapports_z: true,
+  multi_agences: true,
+  coffre_reserve: true,
+  affichage_ecran_tv: true,
+  exports_reglementaires_bcc: true,
+  updated_at: '',
+};
 
 const NAV_ITEMS: NavItem[] = [
   {
@@ -38,6 +107,7 @@ const NAV_ITEMS: NavItem[] = [
     section: 'Exploitation',
     breadcrumbParent: 'Analytique',
     icon: BarChart3,
+    requiredPermission: 'DASHBOARD_VOIR',
   },
   {
     id: 'caisse',
@@ -45,13 +115,56 @@ const NAV_ITEMS: NavItem[] = [
     section: 'Exploitation',
     breadcrumbParent: 'Opérations',
     icon: ArrowLeftRight,
+    requiredPermission: 'CAISSE_OPERER',
+  },
+  {
+    id: 'tresorerie',
+    label: 'Trésorerie & Coffre',
+    section: 'Exploitation',
+    breadcrumbParent: 'Opérations',
+    icon: Vault,
+    requiredPermission: 'CAISSE_TRESORERIE',
+    requiredModule: 'caisse_tresorerie',
+  },
+  {
+    id: 'clients',
+    label: 'Clients & KYC',
+    section: 'Exploitation',
+    breadcrumbParent: 'Opérations',
+    icon: Contact,
+    requiredAnyPermissions: ['CAISSE_OPERER', 'JOURNAL_VOIR', 'SHOP_GERER'],
+    requiredModule: 'repertoire_clients_kyc',
   },
   {
     id: 'journal',
-    label: 'Journal',
+    label: 'Journal & Audit',
     section: 'Exploitation',
     breadcrumbParent: 'Opérations',
     icon: FileSpreadsheet,
+    requiredPermission: 'JOURNAL_VOIR',
+  },
+  {
+    id: 'rapports',
+    label: 'Rapports Z & LBC',
+    section: 'Administration',
+    breadcrumbParent: 'Administration',
+    icon: FileBarChart2,
+    requiredAnyPermissions: ['DASHBOARD_VOIR', 'JOURNAL_VOIR', 'SHOP_GERER'],
+    requiredAnyModules: ['comptabilite_rapports_z', 'alertes_conformite_aml'],
+  },
+  {
+    id: 'reseau-bcc',
+    label: 'Réseau & BCC',
+    section: 'Administration',
+    breadcrumbParent: 'Administration',
+    icon: Network,
+    requiredAnyPermissions: ['CAISSE_TRESORERIE', 'JOURNAL_EXPORTER', 'DASHBOARD_VOIR', 'SHOP_GERER'],
+    requiredAnyModules: [
+      'multi_agences',
+      'coffre_reserve',
+      'affichage_ecran_tv',
+      'exports_reglementaires_bcc',
+    ],
   },
   {
     id: 'taux',
@@ -59,6 +172,7 @@ const NAV_ITEMS: NavItem[] = [
     section: 'Administration',
     breadcrumbParent: 'Administration',
     icon: TrendingUp,
+    requiredPermission: 'TAUX_VOIR',
   },
   {
     id: 'devises',
@@ -66,20 +180,67 @@ const NAV_ITEMS: NavItem[] = [
     section: 'Administration',
     breadcrumbParent: 'Administration',
     icon: Coins,
+    requiredPermission: 'DEVISES_GERER',
+  },
+  {
+    id: 'mon-shop',
+    label: 'Mon Shop & Modules',
+    section: 'Administration',
+    breadcrumbParent: 'Administration',
+    icon: Building2,
+    requiredPermission: 'SHOP_GERER',
+  },
+  {
+    id: 'utilisateurs',
+    label: 'Utilisateurs',
+    section: 'Administration',
+    breadcrumbParent: 'Administration',
+    icon: Users,
+    requiredPermission: 'UTILISATEURS_GERER',
   },
 ];
 
-const CAISSIERS_PRESETS = ['K. Mutombo', 'A. Mbuyi', 'J. Kabongo'];
+function userHasPermission(user: ShopUser, perm?: PermissionCode): boolean {
+  if (!perm) return true;
+  if (user.role === 'ADMIN') return true;
+  return user.permissions.includes(perm);
+}
 
 export default function App() {
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authStatus, setAuthStatus] = useState<AuthStatus>({
+    admin_pin_configured: false,
+    using_env_pin: false,
+    pin_operateur_actif: true,
+    authenticated: false,
+    user: null,
+  });
+  const [currentUser, setCurrentUser] = useState<ShopUser | null>(null);
+  const [organisation, setOrganisation] = useState<TenantContextSummary | null>(null);
+  const [modules, setModules] = useState<ShopModulesConfig>(DEFAULT_MODULES);
+
   const [activeView, setActiveView] = useState<ViewId>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
-  const [activeCashier, setActiveCashier] = useState<string>(CAISSIERS_PRESETS[0]);
 
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
   const [prefillPair, setPrefillPair] = useState<{ source?: number; target?: number }>({});
   const [modalReceipt, setModalReceipt] = useState<TransactionRecord | null>(null);
+  const [shopProfile, setShopProfile] = useState<ShopProfile | null>(null);
+  const [publicVitrineOpen, setPublicVitrineOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('vitrine') === '1';
+  });
+  const [tvModeOpen, setTvModeOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('ecran') === '1';
+  });
+  const [simulationOpen, setSimulationOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('simulation') === '1';
+  });
 
   useEffect(() => {
     const root = document.documentElement;
@@ -90,47 +251,226 @@ export default function App() {
     }
   }, [darkMode]);
 
+  useEffect(() => {
+    let mounted = true;
+    ApiService.getAuthStatus()
+      .then((status) => {
+        if (!mounted) return;
+        setAuthStatus(status);
+        setCurrentUser(status.user);
+        setOrganisation(status.organisation ?? null);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) setAuthLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setShopProfile(null);
+      return;
+    }
+    let mounted = true;
+    Promise.all([
+      ApiService.getShopProfile().catch(() => null),
+      ApiService.getModulesConfig().catch(() => null),
+      ApiService.getOrganisationContext().catch(() => null),
+    ]).then(([profile, modCfg, orgCtx]) => {
+      if (!mounted) return;
+      if (profile) setShopProfile(profile);
+      if (modCfg) setModules(modCfg);
+      if (orgCtx) setOrganisation(orgCtx);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [currentUser]);
+
+  const allowedNavItems = useMemo(() => {
+    if (!currentUser) return [];
+    return NAV_ITEMS.filter((item) => {
+      if (item.requiredModule && !modules[item.requiredModule]) {
+        return false;
+      }
+      if (item.requiredAnyModules && !item.requiredAnyModules.some((m) => modules[m])) {
+        return false;
+      }
+      if (item.requiredAnyPermissions) {
+        if (currentUser.role === 'ADMIN') return true;
+        return item.requiredAnyPermissions.some((p) => currentUser.permissions.includes(p));
+      }
+      return userHasPermission(currentUser, item.requiredPermission);
+    });
+  }, [currentUser, modules]);
+
+  // Redirige automatiquement vers une vue autorisée lors d'un changement de rôle/module
+  useEffect(() => {
+    if (!currentUser || allowedNavItems.length === 0) return;
+    if (!allowedNavItems.some((item) => item.id === activeView)) {
+      setActiveView(allowedNavItems[0].id);
+    }
+  }, [currentUser, allowedNavItems, activeView]);
+
   const navigateTo = (view: ViewId, source?: number, target?: number) => {
     setPrefillPair({ source, target });
     setActiveView(view);
     setMobileMenuOpen(false);
   };
 
-  const currentNav = NAV_ITEMS.find((n) => n.id === activeView) ?? NAV_ITEMS[0];
+  const handleAuthenticated = (user: ShopUser, orgCtx?: TenantContextSummary | null) => {
+    setCurrentUser(user);
+    if (orgCtx !== undefined) {
+      setOrganisation(orgCtx);
+    }
+    setAuthStatus((prev) => ({
+      ...prev,
+      admin_pin_configured: true,
+      authenticated: true,
+      user,
+      organisation: orgCtx !== undefined ? orgCtx : prev.organisation,
+    }));
+    if (authStatus.pin_operateur_actif && !user.has_pin && user.role !== 'ADMIN') {
+      setPinModalOpen(true);
+    }
+    const firstAllowed = NAV_ITEMS.find((item) =>
+      userHasPermission(user, item.requiredPermission)
+    );
+    if (firstAllowed) {
+      setActiveView(firstAllowed.id);
+    }
+  };
 
-  const renderSidebarLinks = (section: NavItem['section'], collapsed = false) =>
-    NAV_ITEMS.filter((item) => item.section === section).map((item) => {
-      const Icon = item.icon;
-      const isActive = activeView === item.id;
-      return (
-        <button
-          key={item.id}
-          type="button"
-          onClick={() => navigateTo(item.id)}
-          title={collapsed ? item.label : undefined}
-          className={`w-full flex items-center ${
-            collapsed ? 'justify-center px-2' : 'gap-3 px-3.5'
-          } py-2.5 text-[14px] rounded-xl transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-            isActive
-              ? 'bg-white/20 text-white font-semibold shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)]'
-              : 'text-white/80 hover:bg-white/10 hover:text-white font-medium'
-          }`}
-        >
-          <Icon className="w-[18px] h-[18px] shrink-0" />
-          {!collapsed && <span className="truncate">{item.label}</span>}
-        </button>
-      );
-    });
+  const handleLogout = async () => {
+    await ApiService.logout();
+    setCurrentUser(null);
+    setOrganisation(null);
+    const status = await ApiService.getAuthStatus().catch(() => null);
+    if (status) setAuthStatus(status);
+  };
+
+  const closePublicVitrine = () => {
+    setPublicVitrineOpen(false);
+    if (typeof window !== 'undefined' && window.location.search.includes('vitrine=1')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('vitrine');
+      window.history.replaceState({}, '', url.pathname + url.search);
+    }
+  };
+
+  const closeTvMode = () => {
+    setTvModeOpen(false);
+    if (typeof window !== 'undefined' && window.location.search.includes('ecran=1')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('ecran');
+      window.history.replaceState({}, '', url.pathname + url.search);
+    }
+  };
+
+  const closeSimulation = () => {
+    setSimulationOpen(false);
+    if (typeof window !== 'undefined' && window.location.search.includes('simulation=1')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('simulation');
+      window.history.replaceState({}, '', url.pathname + url.search);
+    }
+  };
+
+  if (simulationOpen) {
+    return <OnboardingSimulation onExit={closeSimulation} />;
+  }
+
+  if (tvModeOpen) {
+    return <TvRateBoard isAuthenticated={Boolean(currentUser)} onExit={closeTvMode} />;
+  }
+
+  if (publicVitrineOpen) {
+    return (
+      <PublicShopShowcase
+        isAuthenticated={Boolean(currentUser)}
+        onGoToLoginOrApp={closePublicVitrine}
+      />
+    );
+  }
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F9F9F9] dark:bg-[#14171D] text-sm text-slate-500">
+        Initialisation de ChangeFlow...
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <AuthGate
+        authStatus={authStatus}
+        onAuthenticated={handleAuthenticated}
+        onOpenPublicShowcase={() => setPublicVitrineOpen(true)}
+        onOpenSimulation={() => setSimulationOpen(true)}
+      />
+    );
+  }
+
+  const currentNav =
+    allowedNavItems.find((n) => n.id === activeView) ?? allowedNavItems[0] ?? NAV_ITEMS[0];
+
+  const renderSidebarLinks = (section: NavItem['section'], collapsed = false) => {
+    const items = allowedNavItems.filter((item) => item.section === section);
+    if (items.length === 0) return null;
+    return (
+      <div>
+        {!collapsed && (
+          <p className="px-3.5 text-[11px] font-semibold tracking-wider text-white/60 mb-2">
+            {section}
+          </p>
+        )}
+        <div className="space-y-1">
+          {items.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateTo(item.id)}
+                title={collapsed ? item.label : undefined}
+                className={`w-full flex items-center ${
+                  collapsed ? 'justify-center px-2' : 'gap-3 px-3.5'
+                } py-2.5 text-[14px] rounded-xl transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                  isActive
+                    ? 'bg-white/20 text-white font-semibold shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)]'
+                    : 'text-white/80 hover:bg-white/10 hover:text-white font-medium'
+                }`}
+              >
+                <Icon className="w-[18px] h-[18px] shrink-0" />
+                {!collapsed && <span className="truncate">{item.label}</span>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const userInitials = currentUser.nom_complet
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((s) => s[0]?.toUpperCase() ?? '')
+    .join('');
 
   return (
     <div className="min-h-screen flex bg-[#F9F9F9] dark:bg-[#14171D] text-[#4E4E4E] dark:text-slate-200">
-      {/* Sidebar Acorn Cobalt/Sky Blue Gradient (Pinnable / Collapsible) */}
+      {/* Sidebar Acorn Cobalt/Sky Blue Gradient */}
       <aside
         className={`no-print hidden lg:flex lg:flex-col shrink-0 transition-[width] duration-200 ease-out rounded-r-2xl bg-gradient-to-b from-[#1EA8E7] via-[#1B84E7] to-[#1662D4] dark:from-[#162235] dark:via-[#121C2D] dark:to-[#0F172A] text-white ${
           sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-[248px]'
         }`}
       >
-        {/* Brand & Collapse toggle */}
         <div
           className={`h-16 flex items-center border-b border-white/15 ${
             sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-5'
@@ -139,7 +479,7 @@ export default function App() {
           {!sidebarCollapsed && (
             <button
               type="button"
-              onClick={() => navigateTo('dashboard')}
+              onClick={() => navigateTo(allowedNavItems[0]?.id ?? 'dashboard')}
               className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
               ChangeFlow
@@ -159,75 +499,64 @@ export default function App() {
           </button>
         </div>
 
-        {/* Profil Caissier actif (Ergonomie Acorn User Area) */}
-        <div className={`px-3.5 py-4 border-b border-white/15 ${sidebarCollapsed ? 'flex justify-center' : ''}`}>
+        {/* Profil Opérateur connecté (Acorn User Area) */}
+        <div
+          className={`px-3.5 py-4 border-b border-white/15 ${
+            sidebarCollapsed ? 'flex justify-center' : ''
+          }`}
+        >
           {sidebarCollapsed ? (
             <div
-              title={`Guichetier actif : ${activeCashier}`}
+              title={`${currentUser.nom_complet} (${currentUser.role})`}
               className="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center font-display text-xs font-bold text-white"
             >
-              {activeCashier.slice(0, 2).toUpperCase()}
+              {userInitials}
             </div>
           ) : (
-            <div className="flex items-center gap-3 px-2 py-1.5 rounded-xl bg-white/10">
+            <div className="flex items-center gap-3 px-2.5 py-2 rounded-xl bg-white/10">
               <div className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center font-display text-xs font-bold text-white shrink-0">
-                {activeCashier.slice(0, 2).toUpperCase()}
+                {userInitials}
               </div>
               <div className="min-w-0 flex-1">
-                <label htmlFor="sidebar-cashier-select" className="block text-[11px] text-white/75">
-                  Guichetier actif
-                </label>
-                <select
-                  id="sidebar-cashier-select"
-                  value={activeCashier}
-                  onChange={(e) => setActiveCashier(e.target.value)}
-                  className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none cursor-pointer truncate"
-                >
-                  {CAISSIERS_PRESETS.map((c) => (
-                    <option key={c} value={c} className="text-slate-900 bg-white">
-                      {c}
-                    </option>
-                  ))}
-                </select>
+                <p className="text-xs font-semibold text-white truncate">{currentUser.nom_complet}</p>
+                <p className="text-[11px] text-white/75 truncate">
+                  {currentUser.role} · {currentUser.guichet}
+                </p>
               </div>
             </div>
           )}
         </div>
 
-        {/* Navigation principale */}
+        {/* Navigation principale filtrée par permissions & modules actifs */}
         <nav className="flex-1 px-3 py-5 space-y-6 overflow-y-auto" aria-label="Navigation principale">
-          <div>
-            {!sidebarCollapsed && (
-              <p className="px-3.5 text-[11px] font-semibold tracking-wider text-white/60 mb-2">
-                Exploitation
-              </p>
-            )}
-            <div className="space-y-1">{renderSidebarLinks('Exploitation', sidebarCollapsed)}</div>
-          </div>
-
-          <div>
-            {!sidebarCollapsed && (
-              <p className="px-3.5 text-[11px] font-semibold tracking-wider text-white/60 mb-2">
-                Administration
-              </p>
-            )}
-            <div className="space-y-1">{renderSidebarLinks('Administration', sidebarCollapsed)}</div>
-          </div>
+          {renderSidebarLinks('Exploitation', sidebarCollapsed)}
+          {renderSidebarLinks('Administration', sidebarCollapsed)}
         </nav>
 
         {/* Pied de barre latérale */}
         <div className="p-3.5 border-t border-white/15 flex items-center justify-between gap-2">
-          {!sidebarCollapsed && (
-            <span className="text-xs text-white/75 truncate">SQLite · MVC Express</span>
-          )}
           <button
             type="button"
-            onClick={() => setDarkMode((prev) => !prev)}
-            aria-label={darkMode ? 'Passer au thème clair' : 'Passer au thème sombre'}
-            className="p-2 rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer mx-auto lg:mx-0"
+            onClick={handleLogout}
+            title="Fermer la session"
+            className={`inline-flex items-center gap-2 p-2 rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer ${
+              sidebarCollapsed ? 'mx-auto' : 'text-xs font-medium'
+            }`}
           >
-            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            <LogOut className="w-4 h-4 shrink-0" />
+            {!sidebarCollapsed && <span>Déconnexion</span>}
           </button>
+
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setDarkMode((prev) => !prev)}
+              aria-label={darkMode ? 'Passer au thème clair' : 'Passer au thème sombre'}
+              className="p-2 rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          )}
         </div>
       </aside>
 
@@ -255,26 +584,25 @@ export default function App() {
               </button>
             </div>
             <nav className="flex-1 px-3.5 py-5 space-y-6 overflow-y-auto">
-              <div>
-                <p className="px-3.5 text-[11px] font-semibold tracking-wider text-white/60 mb-2">
-                  Exploitation
-                </p>
-                <div className="space-y-1">{renderSidebarLinks('Exploitation', false)}</div>
-              </div>
-              <div>
-                <p className="px-3.5 text-[11px] font-semibold tracking-wider text-white/60 mb-2">
-                  Administration
-                </p>
-                <div className="space-y-1">{renderSidebarLinks('Administration', false)}</div>
-              </div>
+              {renderSidebarLinks('Exploitation', false)}
+              {renderSidebarLinks('Administration', false)}
             </nav>
+            <div className="p-4 border-t border-white/15">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full inline-flex items-center justify-center gap-2 py-2 text-xs font-medium rounded-lg bg-white/15 text-white cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Déconnexion ({currentUser.nom_complet})
+              </button>
+            </div>
           </aside>
         </div>
       )}
 
       {/* Workspace Principal */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Utility Header Acorn */}
         <header className="no-print h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 shrink-0 border-b border-slate-200/70 dark:border-slate-800/80 bg-white/80 dark:bg-[#191D24]/80 backdrop-blur-sm">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -300,11 +628,64 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="hidden md:flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mr-1">
               <UserCheck className="w-3.5 h-3.5 text-[#1EA8E7]" />
-              <span>{activeCashier}</span>
+              <span className="font-medium text-slate-700 dark:text-slate-200">
+                {currentUser.nom_complet}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{currentUser.role}</span>
             </div>
+
+            {modules.pin_operateur && (
+              <button
+                type="button"
+                onClick={() => setPinModalOpen(true)}
+                className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  !currentUser.has_pin
+                    ? 'border-amber-300 dark:border-amber-700 bg-amber-50/70 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+                title="Configurer mon code PIN personnel"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                {currentUser.has_pin ? 'Mon PIN' : 'Définir PIN'}
+              </button>
+            )}
+
+            {modules.vitrine_publique && (
+              <button
+                type="button"
+                onClick={() => setPublicVitrineOpen(true)}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="Voir la fiche commerciale & légale publique du shop"
+              >
+                <Globe className="w-3.5 h-3.5 text-[#1EA8E7]" />
+                Vitrine Publique
+              </button>
+            )}
+
+            {modules.affichage_ecran_tv && (
+              <button
+                type="button"
+                onClick={() => setTvModeOpen(true)}
+                className="hidden xl:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="Ouvrir le tableau des cours grand format (Écran TV)"
+              >
+                <Tv className="w-3.5 h-3.5 text-[#1EA8E7]" />
+                Écran TV
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setQrModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <QrCode className="w-3.5 h-3.5 text-[#1EA8E7]" />
+              Scanner Clé QR
+            </button>
 
             <button
               type="button"
@@ -315,7 +696,7 @@ export default function App() {
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {activeView !== 'caisse' && (
+            {activeView !== 'caisse' && userHasPermission(currentUser, 'CAISSE_OPERER') && (
               <button
                 type="button"
                 onClick={() => navigateTo('caisse')}
@@ -327,8 +708,9 @@ export default function App() {
           </div>
         </header>
 
-        {/* Contenu principal */}
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <SubscriptionBanner organisation={organisation} />
+
           {activeView === 'dashboard' && (
             <AnalyticsDashboard
               onNavigateToCashier={(src, dst) => navigateTo('caisse', src, dst)}
@@ -339,17 +721,48 @@ export default function App() {
 
           {activeView === 'caisse' && (
             <CashierCounter
-              key={`${prefillPair.source ?? 'd'}-${prefillPair.target ?? 'd'}`}
+              key={`${currentUser.id_utilisateur}-${prefillPair.source ?? 'd'}-${
+                prefillPair.target ?? 'd'
+              }`}
               initialSourceId={prefillPair.source}
               initialTargetId={prefillPair.target}
-              defaultCashier={activeCashier}
+              currentUser={currentUser}
+              modules={modules}
+              shopProfile={shopProfile}
               onNavigateToRates={(src, dst) => navigateTo('taux', src, dst)}
             />
           )}
 
-          {activeView === 'journal' && (
-            <TransactionJournal onOpenReceipt={(tx) => setModalReceipt(tx)} />
+          {activeView === 'tresorerie' && modules.caisse_tresorerie && (
+            <TreasuryManager modules={modules} />
           )}
+
+          {activeView === 'clients' && modules.repertoire_clients_kyc && <ClientsKycManager />}
+
+          {activeView === 'journal' && (
+            <TransactionJournal
+              modules={modules}
+              currentUser={currentUser}
+              onOpenReceipt={(tx) => setModalReceipt(tx)}
+            />
+          )}
+
+          {activeView === 'rapports' &&
+            (modules.comptabilite_rapports_z || modules.alertes_conformite_aml) && (
+              <ComplianceReportsManager modules={modules} currentUser={currentUser} />
+            )}
+
+          {activeView === 'reseau-bcc' &&
+            (modules.multi_agences ||
+              modules.coffre_reserve ||
+              modules.affichage_ecran_tv ||
+              modules.exports_reglementaires_bcc) && (
+              <Lot3OperationsHub
+                modules={modules}
+                currentUser={currentUser}
+                onOpenTvMode={() => setTvModeOpen(true)}
+              />
+            )}
 
           {activeView === 'taux' && (
             <RateManager
@@ -359,11 +772,46 @@ export default function App() {
           )}
 
           {activeView === 'devises' && <CurrencyManager />}
+
+          {activeView === 'mon-shop' && (
+            <ShopProfileManager
+              canEdit={userHasPermission(currentUser, 'SHOP_GERER')}
+              modules={modules}
+              onProfileUpdated={(updated) => setShopProfile(updated)}
+              onModulesUpdated={(updated) => {
+                setModules(updated);
+                setAuthStatus((prev) => ({
+                  ...prev,
+                  pin_operateur_actif: updated.pin_operateur,
+                }));
+              }}
+              onOpenPublicPreview={() => setPublicVitrineOpen(true)}
+              onOpenSimulation={() => setSimulationOpen(true)}
+            />
+          )}
+
+          {activeView === 'utilisateurs' && <UserOverviewManager />}
         </main>
       </div>
 
-      {/* Modal Reçu */}
-      <ReceiptModal transaction={modalReceipt} onClose={() => setModalReceipt(null)} />
+      <QrScannerModal
+        open={qrModalOpen}
+        onClose={() => setQrModalOpen(false)}
+        onSuccess={handleAuthenticated}
+      />
+
+      <SetPinModal
+        open={pinModalOpen}
+        currentUser={currentUser}
+        onClose={() => setPinModalOpen(false)}
+        onUpdated={(updated) => setCurrentUser(updated)}
+      />
+
+      <ReceiptModal
+        transaction={modalReceipt}
+        shopProfile={shopProfile}
+        onClose={() => setModalReceipt(null)}
+      />
     </div>
   );
 }

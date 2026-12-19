@@ -1,0 +1,571 @@
+import crypto from 'node:crypto';
+import db from '../config/database.ts';
+import { AgencyModel } from '../models/agency.model.ts';
+import { AuditModel } from '../models/audit.model.ts';
+import { ModuleModel } from '../models/module.model.ts';
+import { OrganisationModel, SAAS_PLAN_QUOTAS } from '../models/organisation.model.ts';
+import { UserModel } from '../models/user.model.ts';
+import { ModuleService } from './module.service.ts';
+import { OrganisationService } from './organisation.service.ts';
+import { ROLE_DEFAULT_PERMISSIONS } from './user.service.ts';
+import type {
+  AgenceRecord,
+  AuthStatus,
+  BillingCycle,
+  ShopUser,
+  SubscriptionPlan,
+  TenantContextSummary,
+} from '../../src/types/exchange.ts';
+import { AppError } from '../utils/errors.ts';
+
+function sha256Hex(raw: string): string {
+  return crypto.createHash('sha256').update(raw).digest('hex');
+}
+
+export function hashPinScrypt(pin: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(pin, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPinScrypt(pin: string, stored: string): boolean {
+  const [salt, hex] = stored.split(':');
+  if (!salt || !hex) return false;
+  const expected = Buffer.from(hex, 'hex');
+  const actual = crypto.scryptSync(pin, salt, 64);
+  if (expected.length !== actual.length) return false;
+  return crypto.timingSafeEqual(expected, actual);
+}
+
+function safeComparePlain(a: string, b: string): boolean {
+  const ha = crypto.createHash('sha256').update(a).digest();
+  const hb = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function formatSqlDateOffsetHours(hours: number): string {
+  const row = db
+    .prepare("SELECT datetime('now', 'localtime', ?) AS dt")
+    .get(`+${hours} hours`) as { dt: string };
+  return row.dt;
+}
+
+function formatSqlDateOffsetMinutes(minutes: number): string {
+  const row = db
+    .prepare("SELECT datetime('now', 'localtime', ?) AS dt")
+    .get(`+${minutes} minutes`) as { dt: string };
+  return row.dt;
+}
+
+function buildOwnerIdentifiant(email: string): string {
+  const local = email
+    .split('@')[0]
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 18) || 'owner';
+  let candidate = local;
+  let attempt = 1;
+  while (UserModel.findByIdentifiant(candidate)) {
+    attempt += 1;
+    candidate = `${local}.${attempt}`;
+  }
+  return candidate;
+}
+
+function normalizeEmail(raw?: string): string {
+  return String(raw || '').trim().toLowerCase();
+}
+
+function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+export class AuthService {
+  static hashToken(token: string): string {
+    return sha256Hex(token);
+  }
+
+  static getStatus(bearerToken?: string | null): AuthStatus {
+    const envPin = (process.env.SHOP_ADMIN_PIN || '').trim();
+    const storedPinHash = UserModel.getShopConfig('admin_pin_hash');
+    const adminConfigured = Boolean(envPin || storedPinHash);
+    const modules = ModuleModel.getConfig();
+
+    let user: ShopUser | null = null;
+    if (bearerToken) {
+      user = UserModel.findSessionUser(sha256Hex(bearerToken)) ?? null;
+    }
+
+    const organisation = user
+      ? OrganisationService.getContext(user.id_organisation ?? 1)
+      : null;
+
+    return {
+      admin_pin_configured: adminConfigured,
+      using_env_pin: Boolean(envPin),
+      pin_operateur_actif: modules.pin_operateur,
+      mode_deploiement: OrganisationService.getDeploymentMode(),
+      authenticated: Boolean(user),
+      user,
+      organisation,
+    };
+  }
+
+  static resolveSessionUser(bearerToken?: string | null): ShopUser | undefined {
+    if (!bearerToken) return undefined;
+    return UserModel.findSessionUser(sha256Hex(bearerToken));
+  }
+
+  static adminLoginOrClaim(rawPin: string): { token: string; user: ShopUser } {
+    const pin = (rawPin || '').trim();
+    if (pin.length < 4 || pin.length > 64) {
+      throw new AppError('Le code PIN Gérant doit contenir entre 4 et 64 caractères.', 400);
+    }
+
+    const envPin = (process.env.SHOP_ADMIN_PIN || '').trim();
+    const storedPinHash = UserModel.getShopConfig('admin_pin_hash');
+
+    if (envPin) {
+      if (!safeComparePlain(pin, envPin)) {
+        throw new AppError('Code PIN Gérant invalide.', 401);
+      }
+    } else if (storedPinHash) {
+      if (!verifyPinScrypt(pin, storedPinHash)) {
+        throw new AppError('Code PIN Gérant invalide.', 401);
+      }
+    } else {
+      // Première initialisation sécurisée : stockage atomique du PIN haché par scrypt
+      const hash = hashPinScrypt(pin);
+      const inserted = UserModel.setShopConfigIfAbsent('admin_pin_hash', hash);
+      if (!inserted) {
+        const currentHash = UserModel.getShopConfig('admin_pin_hash');
+        if (!currentHash || !verifyPinScrypt(pin, currentHash)) {
+          throw new AppError('Code PIN Gérant invalide.', 401);
+        }
+      }
+    }
+
+    const admin = UserModel.findFirstActiveAdmin();
+    if (!admin) {
+      throw new AppError('Aucun compte administrateur actif disponible.', 500);
+    }
+
+    UserModel.touchLastLogin(admin.id_utilisateur);
+    const rawToken = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = formatSqlDateOffsetHours(12);
+    UserModel.createSession(sha256Hex(rawToken), admin.id_utilisateur, expiresAt);
+
+    AuditModel.log({
+      id_utilisateur: admin.id_utilisateur,
+      nom_utilisateur: admin.nom_complet,
+      action: 'CONNEXION_ADMIN',
+      cible_type: 'UTILISATEUR',
+      cible_id: admin.identifiant,
+      details: 'Ouverture session Gérant par PIN',
+    });
+
+    return {
+      token: rawToken,
+      user: UserModel.findById(admin.id_utilisateur)!,
+    };
+  }
+
+  static loginWithQrKey(rawQrKey: string): { token: string; user: ShopUser } {
+    const qrKey = (rawQrKey || '').trim();
+    if (!qrKey || qrKey.length < 16) {
+      throw new AppError('Clé QR invalide ou incomplète.', 400);
+    }
+
+    const hash = sha256Hex(qrKey);
+    const user = UserModel.findByQrTokenHash(hash);
+    if (!user) {
+      throw new AppError('Clé QR non reconnue ou déjà utilisée.', 401);
+    }
+
+    if (!user.actif) {
+      throw new AppError('Ce compte utilisateur est actuellement désactivé.', 403);
+    }
+
+    if (user.qr_token_expires_at) {
+      const checkRow = db
+        .prepare("SELECT CASE WHEN ? <= datetime('now', 'localtime') THEN 1 ELSE 0 END AS expired")
+        .get(user.qr_token_expires_at) as { expired: number };
+      if (checkRow.expired === 1) {
+        throw new AppError('Cette clé QR a expiré. Demandez un nouveau QR au gérant.', 401);
+      }
+    }
+
+    // Activation atomique : valide la 1ère connexion et invalide la clé QR à usage unique
+    const updatedUser = UserModel.completeQrLogin(user.id_utilisateur)!;
+    const rawToken = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = formatSqlDateOffsetHours(12);
+    UserModel.createSession(sha256Hex(rawToken), updatedUser.id_utilisateur, expiresAt);
+
+    AuditModel.log({
+      id_utilisateur: updatedUser.id_utilisateur,
+      nom_utilisateur: updatedUser.nom_complet,
+      action: 'CONNEXION_QR',
+      cible_type: 'UTILISATEUR',
+      cible_id: updatedUser.identifiant,
+      details: `Première connexion / activation QR (${updatedUser.guichet})`,
+    });
+
+    return {
+      token: rawToken,
+      user: updatedUser,
+    };
+  }
+
+  static loginWithUserPin(rawIdentifiant: string, rawPin: string): { token: string; user: ShopUser } {
+    ModuleService.assertModuleEnabled('pin_operateur', 'PIN Personnel Opérateur');
+
+    const identifiant = (rawIdentifiant || '').trim().toLowerCase();
+    const pin = (rawPin || '').trim();
+
+    if (!identifiant || pin.length < 4) {
+      throw new AppError('Veuillez saisir votre identifiant et votre code PIN (4 chiffres min.).', 400);
+    }
+
+    const found = UserModel.findRawByIdentifiantWithPinHash(identifiant);
+    if (!found) {
+      throw new AppError('Identifiant ou code PIN personnel incorrect.', 401);
+    }
+
+    if (!found.user.actif) {
+      throw new AppError('Ce compte utilisateur est actuellement désactivé.', 403);
+    }
+
+    if (!found.pin_hash) {
+      throw new AppError(
+        "Aucun PIN personnel configuré pour ce compte. Effectuez d'abord votre première connexion par Clé QR.",
+        401
+      );
+    }
+
+    if (!verifyPinScrypt(pin, found.pin_hash)) {
+      throw new AppError('Identifiant ou code PIN personnel incorrect.', 401);
+    }
+
+    UserModel.touchLastLogin(found.user.id_utilisateur);
+    const rawToken = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = formatSqlDateOffsetHours(12);
+    UserModel.createSession(sha256Hex(rawToken), found.user.id_utilisateur, expiresAt);
+
+    AuditModel.log({
+      id_utilisateur: found.user.id_utilisateur,
+      nom_utilisateur: found.user.nom_complet,
+      action: 'CONNEXION_PIN_OPERATEUR',
+      cible_type: 'UTILISATEUR',
+      cible_id: found.user.identifiant,
+      details: `Connexion quotidienne par PIN (${found.user.guichet})`,
+    });
+
+    return {
+      token: rawToken,
+      user: UserModel.findById(found.user.id_utilisateur)!,
+    };
+  }
+
+  static setOwnPin(actor: ShopUser, rawNewPin: string): ShopUser {
+    ModuleService.assertModuleEnabled('pin_operateur', 'PIN Personnel Opérateur');
+
+    const pin = (rawNewPin || '').trim();
+    if (pin.length < 4 || pin.length > 32) {
+      throw new AppError('Le code PIN personnel doit contenir entre 4 et 32 caractères.', 400);
+    }
+
+    const hash = hashPinScrypt(pin);
+    const updated = UserModel.setPinHash(actor.id_utilisateur, hash);
+    if (!updated) {
+      throw new AppError('Utilisateur introuvable.', 404);
+    }
+
+    AuditModel.log({
+      id_utilisateur: actor.id_utilisateur,
+      nom_utilisateur: actor.nom_complet,
+      action: 'PIN_CONFIGURE',
+      cible_type: 'UTILISATEUR',
+      cible_id: actor.identifiant,
+      details: 'Code PIN personnel défini/modifié par l’opérateur',
+    });
+
+    return updated;
+  }
+
+  static logout(bearerToken?: string | null): void {
+    if (!bearerToken) return;
+    UserModel.deleteSession(sha256Hex(bearerToken));
+  }
+
+  static loginOwnerByEmail(
+    rawEmail: string,
+    rawPassword: string
+  ): { token: string; user: ShopUser; organisation: TenantContextSummary | null } {
+    const email = normalizeEmail(rawEmail);
+    const password = String(rawPassword || '');
+
+    if (!isValidEmail(email) || password.length < 4) {
+      throw new AppError('Veuillez saisir une adresse email et un mot de passe valides.', 400);
+    }
+
+    const found = OrganisationModel.findRawByEmail(email);
+    if (!found || !found.password_hash) {
+      throw new AppError('Identifiants propriétaire invalides.', 401);
+    }
+
+    if (!verifyPinScrypt(password, found.password_hash)) {
+      throw new AppError('Identifiants propriétaire invalides.', 401);
+    }
+
+    const admin = UserModel.findFirstActiveAdmin(found.organisation.id_organisation);
+    if (!admin) {
+      throw new AppError(
+        'Aucun compte administrateur actif trouvé pour cette organisation.',
+        403
+      );
+    }
+
+    UserModel.touchLastLogin(admin.id_utilisateur);
+    const rawToken = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = formatSqlDateOffsetHours(12);
+    UserModel.createSession(sha256Hex(rawToken), admin.id_utilisateur, expiresAt);
+
+    AuditModel.log({
+      id_utilisateur: admin.id_utilisateur,
+      nom_utilisateur: admin.nom_complet,
+      action: 'CONNEXION_PROPRIETAIRE',
+      cible_type: 'ORGANISATION',
+      cible_id: found.organisation.code_org,
+      details: `Connexion propriétaire par email (${email})`,
+    });
+
+    return {
+      token: rawToken,
+      user: UserModel.findById(admin.id_utilisateur, found.organisation.id_organisation)!,
+      organisation: OrganisationService.getContext(found.organisation.id_organisation),
+    };
+  }
+
+  static requestSignupOtp(input: {
+    canal?: string;
+    destinataire?: string;
+    email?: string;
+  }): {
+    canal: 'email' | 'whatsapp';
+    destinataire: string;
+    expires_at: string;
+    delivery_mode: 'PREVIEW' | 'PROVIDER';
+    preview_code?: string;
+  } {
+    if (OrganisationService.getDeploymentMode() === 'MONO_SHOP') {
+      throw new AppError(
+        "L'inscription SaaS publique est désactivée sur cette installation dédiée (MONO_SHOP).",
+        403
+      );
+    }
+
+    const canal: 'email' | 'whatsapp' = input.canal === 'whatsapp' ? 'whatsapp' : 'email';
+    const email = normalizeEmail(input.email || (canal === 'email' ? input.destinataire : ''));
+    const destinataire = String(input.destinataire || email || '').trim();
+
+    if (email && !isValidEmail(email)) {
+      throw new AppError('Adresse email invalide.', 400);
+    }
+    if (email && OrganisationModel.findByEmail(email)) {
+      throw new AppError('Un bureau de change est déjà enregistré avec cette adresse email.', 409);
+    }
+
+    if (canal === 'email') {
+      if (!isValidEmail(destinataire)) {
+        throw new AppError('Indiquez une adresse email valide pour recevoir le code OTP.', 400);
+      }
+    } else {
+      const digits = destinataire.replace(/\D/g, '');
+      if (digits.length < 9 || digits.length > 15) {
+        throw new AppError('Indiquez un numéro WhatsApp valide (ex: +243 81 000 0000).', 400);
+      }
+    }
+
+    const code = String(crypto.randomInt(100000, 999999));
+    const expiresAt = formatSqlDateOffsetMinutes(10);
+    OrganisationModel.createOtp({
+      canal,
+      destinataire,
+      code_hash: sha256Hex(code),
+      expires_at: expiresAt,
+    });
+
+    const hasExternalProvider = Boolean((process.env.OTP_PROVIDER || '').trim());
+    return {
+      canal,
+      destinataire,
+      expires_at: expiresAt,
+      delivery_mode: hasExternalProvider ? 'PROVIDER' : 'PREVIEW',
+      ...(hasExternalProvider ? {} : { preview_code: code }),
+    };
+  }
+
+  static completeSaasSignup(input: {
+    nom_enseigne?: string;
+    proprietaire_nom?: string;
+    email?: string;
+    telephone?: string;
+    password?: string;
+    plan_abonnement?: string;
+    cycle_facturation?: string;
+    canal?: string;
+    destinataire?: string;
+    otp_code?: string;
+    nom_agence?: string;
+    code_agence?: string;
+    ville?: string;
+    commune?: string;
+  }): {
+    token: string;
+    user: ShopUser;
+    organisation: TenantContextSummary | null;
+    agency: AgenceRecord;
+  } {
+    if (OrganisationService.getDeploymentMode() === 'MONO_SHOP') {
+      throw new AppError(
+        "L'inscription SaaS publique est désactivée sur cette installation dédiée (MONO_SHOP).",
+        403
+      );
+    }
+
+    const nomEnseigne = String(input.nom_enseigne || '').trim();
+    const proprietaireNom = String(input.proprietaire_nom || '').trim();
+    const email = normalizeEmail(input.email);
+    const telephone = String(input.telephone || '').trim();
+    const password = String(input.password || '');
+    const canal: 'email' | 'whatsapp' = input.canal === 'whatsapp' ? 'whatsapp' : 'email';
+    const destinataire = String(
+      input.destinataire || (canal === 'whatsapp' ? telephone : email)
+    ).trim();
+    const otpCode = String(input.otp_code || '').trim();
+
+    const nomAgence = String(input.nom_agence || nomEnseigne || 'Agence Principale').trim();
+    const rawCodeAgence = String(input.code_agence || 'SIEGE')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 12);
+    const codeAgence = rawCodeAgence.length >= 2 ? rawCodeAgence : 'SIEGE';
+    const ville = String(input.ville || 'Kinshasa').trim() || 'Kinshasa';
+    const commune = String(input.commune || 'Gombe').trim() || 'Gombe';
+
+    if (nomEnseigne.length < 2) {
+      throw new AppError("Indiquez le nom commercial de votre bureau de change.", 400);
+    }
+    if (proprietaireNom.length < 2) {
+      throw new AppError('Indiquez le nom complet du propriétaire.', 400);
+    }
+    if (!isValidEmail(email)) {
+      throw new AppError('Indiquez une adresse email valide.', 400);
+    }
+    if (telephone.replace(/\D/g, '').length < 9) {
+      throw new AppError('Indiquez un numéro de téléphone RDC valide.', 400);
+    }
+    if (password.length < 8) {
+      throw new AppError('Le mot de passe propriétaire doit contenir au moins 8 caractères.', 400);
+    }
+    if (!/^\d{6}$/.test(otpCode)) {
+      throw new AppError('Saisissez le code de vérification OTP à 6 chiffres.', 400);
+    }
+
+    const planRaw = String(input.plan_abonnement || 'ESSENTIEL').toUpperCase() as SubscriptionPlan;
+    if (!(planRaw in SAAS_PLAN_QUOTAS)) {
+      throw new AppError('Formule sélectionnée invalide.', 400);
+    }
+    const cycle: BillingCycle = input.cycle_facturation === 'annuel' ? 'annuel' : 'mensuel';
+
+    if (OrganisationModel.findByEmail(email)) {
+      throw new AppError('Un compte existe déjà avec cette adresse email.', 409);
+    }
+
+    const otpValid = OrganisationModel.verifyAndConsumeOtp(destinataire, sha256Hex(otpCode));
+    if (!otpValid) {
+      throw new AppError(
+        'Code OTP invalide, expiré ou déjà utilisé. Demandez un nouveau code.',
+        401
+      );
+    }
+
+    const passwordHash = hashPinScrypt(password);
+    const codeOrg = `ORG-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const planDef = SAAS_PLAN_QUOTAS[planRaw];
+
+    const runSignup = db.transaction(() => {
+      const org = OrganisationModel.createOrganisation({
+        code_org: codeOrg,
+        nom_enseigne: nomEnseigne,
+        proprietaire_nom: proprietaireNom,
+        email_proprietaire: email,
+        telephone,
+        password_hash: passwordHash,
+        plan_abonnement: planRaw,
+        cycle_facturation: cycle,
+        max_shops: planDef.max_shops,
+        otp_verifie: true,
+        mode_deploiement: 'SAAS',
+      });
+
+      const agency = AgencyModel.create({
+        id_organisation: org.id_organisation,
+        code_agence: codeAgence,
+        nom_agence: nomAgence,
+        ville,
+        commune,
+        adresse: '',
+        telephone,
+        responsable: proprietaireNom,
+        est_siege: true,
+        taux_independant: false,
+        actif: true,
+      });
+
+      const identifiant = buildOwnerIdentifiant(email);
+      const ownerUser = UserModel.create({
+        id_organisation: org.id_organisation,
+        id_agence: agency.id_agence,
+        acces_toutes_agences: true,
+        nom_complet: proprietaireNom,
+        identifiant,
+        telephone,
+        guichet: codeAgence,
+        role: 'ADMIN',
+        permissions: ROLE_DEFAULT_PERMISSIONS.ADMIN,
+        plafond_operation: '0.00',
+        plafond_journalier: '0.00',
+        client_obligatoire_seuil: '10000.00',
+        peut_imprimer_duplicata: true,
+        actif: true,
+      });
+
+      UserModel.setPinHash(ownerUser.id_utilisateur, passwordHash);
+      UserModel.touchLastLogin(ownerUser.id_utilisateur);
+
+      const rawToken = crypto.randomBytes(32).toString('base64url');
+      const expiresAt = formatSqlDateOffsetHours(12);
+      UserModel.createSession(sha256Hex(rawToken), ownerUser.id_utilisateur, expiresAt);
+
+      AuditModel.log({
+        id_utilisateur: ownerUser.id_utilisateur,
+        nom_utilisateur: ownerUser.nom_complet,
+        action: 'INSCRIPTION_SAAS',
+        cible_type: 'ORGANISATION',
+        cible_id: org.code_org,
+        details: `Nouvelle organisation ${org.nom_enseigne} (${planRaw} / ${cycle}) — essai 14j activé`,
+      });
+
+      return {
+        token: rawToken,
+        user: UserModel.findById(ownerUser.id_utilisateur, org.id_organisation)!,
+        organisation: OrganisationService.getContext(org.id_organisation),
+        agency,
+      };
+    });
+
+    return runSignup();
+  }
+}

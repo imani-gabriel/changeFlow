@@ -8,11 +8,11 @@ export class DashboardService {
   static getSummary(): DashboardSummary {
     const devises = DeviseModel.findAll(true);
     const todayTxs = TransactionModel.findTodayTransactions();
-    const latest5 = TransactionModel.findAll({ limit: 5 });
+    const latest5 = TransactionModel.findAll({ limit: 5, onlyValid: true });
     const tauxActifs = TauxModel.findAllActivePairs();
     const last7DaysTxs = TransactionModel.findLastDaysTransactions(7);
     const todayDate = TransactionModel.getSqlTodayDate();
-    const totalGlobal = TransactionModel.countAll();
+    const totalGlobal = TransactionModel.countValid();
 
     // Agrégation décimale exacte des volumes du jour par devise
     const volumeMap = new Map<

@@ -1,0 +1,594 @@
+import { ArrowLeft, Building2, Check, Mail, MessageSquare, Network, ShieldCheck, Store } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { ApiService } from '../services/api';
+import type { BillingCycle, ShopUser, SubscriptionPlan, TenantContextSummary } from '../types/exchange';
+
+interface SaasSignupFlowProps {
+  onClose: () => void;
+  onAuthenticated: (user: ShopUser, organisation?: TenantContextSummary | null) => void;
+}
+
+const PLANS: Array<{
+  id: SubscriptionPlan;
+  label: string;
+  subtitle: string;
+  monthly: number;
+  annual: number;
+  shopsLabel: string;
+  icon: typeof Store;
+}> = [
+  {
+    id: 'ESSENTIEL',
+    label: 'Mono-Shop · Essentiel',
+    subtitle: 'Idéal bureau indépendant (Kinshasa) · Interface épurée',
+    monthly: 29,
+    annual: 290,
+    shopsLabel: '1 shop inclus',
+    icon: Store,
+  },
+  {
+    id: 'PRO',
+    label: 'Multi-Zones · Pro',
+    subtitle: 'Pour réseaux urbains et équipes multi-caisses',
+    monthly: 59,
+    annual: 590,
+    shopsLabel: 'Jusqu’à 3 shops',
+    icon: Building2,
+  },
+  {
+    id: 'ENTREPRISE',
+    label: 'Multi-Zones · Entreprise',
+    subtitle: 'Réseau national illimité, coffre et exports BCC',
+    monthly: 99,
+    annual: 990,
+    shopsLabel: 'Shops illimités',
+    icon: Network,
+  },
+];
+
+export function SaasSignupFlow({ onClose, onAuthenticated }: SaasSignupFlowProps) {
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [plan, setPlan] = useState<SubscriptionPlan>('ESSENTIEL');
+  const [cycle, setCycle] = useState<BillingCycle>('mensuel');
+  const [nomEnseigne, setNomEnseigne] = useState('');
+  const [proprietaireNom, setProprietaireNom] = useState('');
+  const [email, setEmail] = useState('');
+  const [telephone, setTelephone] = useState('+243 ');
+  const [password, setPassword] = useState('');
+
+  const [canal, setCanal] = useState<'email' | 'whatsapp'>('email');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpPreviewCode, setOtpPreviewCode] = useState<string | null>(null);
+  const [otpDeliveryMode, setOtpDeliveryMode] = useState<'PREVIEW' | 'PROVIDER'>('PREVIEW');
+  const [otpCode, setOtpCode] = useState('');
+
+  const [nomAgence, setNomAgence] = useState('');
+  const [codeAgence, setCodeAgence] = useState('KIN-GOM');
+  const [ville, setVille] = useState('Kinshasa');
+  const [commune, setCommune] = useState('Gombe');
+
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const selectedPlanDef = PLANS.find((p) => p.id === plan) ?? PLANS[0];
+  const destinataire = canal === 'whatsapp' ? telephone.trim() : email.trim().toLowerCase();
+
+  const handleGoToStep2 = (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (nomEnseigne.trim().length < 2) {
+      setError('Indiquez le nom commercial de votre bureau.');
+      return;
+    }
+    if (proprietaireNom.trim().length < 2) {
+      setError('Indiquez votre nom complet.');
+      return;
+    }
+    if (!email.includes('@')) {
+      setError('Indiquez une adresse email valide.');
+      return;
+    }
+    if (telephone.replace(/\D/g, '').length < 9) {
+      setError('Indiquez un numéro RDC valide.');
+      return;
+    }
+    if (password.length < 8) {
+      setError('Le mot de passe doit contenir au moins 8 caractères.');
+      return;
+    }
+    if (!nomAgence.trim()) {
+      setNomAgence(nomEnseigne.trim());
+    }
+    setStep(2);
+  };
+
+  const handleSendOtp = async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await ApiService.requestSignupOtp({
+        canal,
+        destinataire,
+        email: email.trim().toLowerCase(),
+      });
+      setOtpSent(true);
+      setOtpDeliveryMode(res.delivery_mode);
+      setOtpPreviewCode(res.preview_code ?? null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoToStep3 = (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!/^\d{6}$/.test(otpCode.trim())) {
+      setError('Saisissez le code à 6 chiffres reçu pour continuer.');
+      return;
+    }
+    setStep(3);
+  };
+
+  const handleComplete = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await ApiService.completeSaasSignup({
+        nom_enseigne: nomEnseigne.trim(),
+        proprietaire_nom: proprietaireNom.trim(),
+        email: email.trim().toLowerCase(),
+        telephone: telephone.trim(),
+        password,
+        plan_abonnement: plan,
+        cycle_facturation: cycle,
+        canal,
+        destinataire,
+        otp_code: otpCode.trim(),
+        nom_agence: (nomAgence || nomEnseigne).trim(),
+        code_agence: codeAgence.trim().toUpperCase(),
+        ville: ville.trim() || 'Kinshasa',
+        commune: commune.trim() || 'Gombe',
+      });
+      onAuthenticated(res.user, res.organisation);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-[#F9F9F9] dark:bg-[#14171D] p-4">
+      <div className="w-full max-w-2xl acorn-card bg-white dark:bg-[#1E222A] border border-slate-200/80 dark:border-slate-800 rounded-2xl overflow-hidden">
+        <div className="px-6 py-5 bg-gradient-to-r from-[#1EA8E7] to-[#1662D4] text-white flex items-center justify-between gap-4">
+          <div>
+            <p className="font-display text-lg font-bold tracking-tight">
+              Ouvrir un espace ChangeFlow
+            </p>
+            <p className="text-xs text-white/85 mt-0.5">
+              Essai gratuit de 14 jours · Aucune carte bancaire requise · Vos données isolées
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Retour
+          </button>
+        </div>
+
+        {/* Indicateur d'étapes sobre */}
+        <div className="px-6 py-3 border-b border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-2 text-xs">
+          {[
+            { num: 1 as const, title: '1. Formule & Compte' },
+            { num: 2 as const, title: '2. Vérification OTP' },
+            { num: 3 as const, title: '3. Premier Shop' },
+          ].map((s) => (
+            <div
+              key={s.num}
+              className={`py-1.5 text-center font-semibold border-b-2 transition-colors ${
+                step === s.num
+                  ? 'border-[#1EA8E7] text-[#1EA8E7]'
+                  : step > s.num
+                  ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400'
+                  : 'border-transparent text-slate-400'
+              }`}
+            >
+              {s.title}
+            </div>
+          ))}
+        </div>
+
+        <div className="p-6">
+          {step === 1 && (
+            <form onSubmit={handleGoToStep2} className="space-y-5">
+              <div>
+                <div className="flex items-center justify-between gap-3 mb-2.5">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 uppercase tracking-wider">
+                    Choisissez votre mode de travail
+                  </p>
+                  <div className="inline-flex p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setCycle('mensuel')}
+                      className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                        cycle === 'mensuel'
+                          ? 'bg-white dark:bg-[#1E222A] text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      Mensuel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCycle('annuel')}
+                      className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                        cycle === 'annuel'
+                          ? 'bg-white dark:bg-[#1E222A] text-[#1EA8E7] shadow-xs'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      Annuel (-17%)
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-3 gap-2.5">
+                  {PLANS.map((item) => {
+                    const Icon = item.icon;
+                    const active = plan === item.id;
+                    const price = cycle === 'annuel' ? item.annual : item.monthly;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setPlan(item.id)}
+                        className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#1EA8E7] bg-[#1EA8E7]/5 dark:bg-[#1EA8E7]/10'
+                            : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <Icon
+                            className={`w-4 h-4 ${active ? 'text-[#1EA8E7]' : 'text-slate-400'}`}
+                          />
+                          {active && <Check className="w-4 h-4 text-[#1EA8E7]" />}
+                        </div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">
+                          {item.label}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                          {item.subtitle}
+                        </p>
+                        <p className="font-mono-tabular text-sm font-bold text-[#1EA8E7] mt-2">
+                          {price} USD
+                          <span className="text-[11px] font-normal text-slate-500">
+                            /{cycle === 'annuel' ? 'an' : 'mois'}
+                          </span>
+                        </p>
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 mt-0.5">
+                          {item.shopsLabel}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Nom commercial du bureau
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={nomEnseigne}
+                    onChange={(e) => setNomEnseigne(e.target.value)}
+                    placeholder="Ex: Bureau Kasai Express"
+                    className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1EA8E7]/40 focus:border-[#1EA8E7]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Nom complet du propriétaire
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={proprietaireNom}
+                    onChange={(e) => setProprietaireNom(e.target.value)}
+                    placeholder="Ex: Patrick Kabongo"
+                    className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1EA8E7]/40 focus:border-[#1EA8E7]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Email propriétaire
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="contact@monbureau.cd"
+                    className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1EA8E7]/40 focus:border-[#1EA8E7]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Téléphone / WhatsApp RDC
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={telephone}
+                    onChange={(e) => setTelephone(e.target.value)}
+                    placeholder="+243 81 000 0000"
+                    className="w-full h-10 px-3 font-mono-tabular text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1EA8E7]/40 focus:border-[#1EA8E7]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Mot de passe propriétaire (8 caractères min.)
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Choisissez un mot de passe solide"
+                    className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1EA8E7]/40 focus:border-[#1EA8E7]"
+                  />
+                </div>
+              </div>
+
+              {error && (
+                <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {error}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                className="w-full h-10 text-sm font-semibold rounded-lg bg-[#1EA8E7] hover:bg-[#1793CE] text-white transition-colors cursor-pointer"
+              >
+                Continuer vers la vérification OTP
+              </button>
+            </form>
+          )}
+
+          {step === 2 && (
+            <form onSubmit={handleGoToStep3} className="space-y-4">
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  Vérifiez votre contact
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Nous envoyons un code unique à 6 chiffres pour sécuriser votre essai gratuit de 14
+                  jours.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCanal('email');
+                    setOtpSent(false);
+                    setOtpPreviewCode(null);
+                  }}
+                  className={`p-3 rounded-xl border flex items-center gap-2.5 text-left cursor-pointer ${
+                    canal === 'email'
+                      ? 'border-[#1EA8E7] bg-[#1EA8E7]/5 dark:bg-[#1EA8E7]/10'
+                      : 'border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <Mail className="w-4 h-4 text-[#1EA8E7] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white">Email</p>
+                    <p className="text-[11px] text-slate-500 truncate">{email}</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCanal('whatsapp');
+                    setOtpSent(false);
+                    setOtpPreviewCode(null);
+                  }}
+                  className={`p-3 rounded-xl border flex items-center gap-2.5 text-left cursor-pointer ${
+                    canal === 'whatsapp'
+                      ? 'border-[#1EA8E7] bg-[#1EA8E7]/5 dark:bg-[#1EA8E7]/10'
+                      : 'border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white">WhatsApp</p>
+                    <p className="text-[11px] text-slate-500 truncate font-mono-tabular">
+                      {telephone}
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleSendOtp}
+                className="w-full h-10 text-sm font-semibold rounded-lg border border-[#1EA8E7] text-[#1EA8E7] hover:bg-[#1EA8E7]/5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {loading
+                  ? 'Envoi en cours...'
+                  : otpSent
+                  ? 'Renvoyer un nouveau code OTP'
+                  : `Envoyer le code par ${canal === 'email' ? 'Email' : 'WhatsApp'}`}
+              </button>
+
+              {otpSent && otpDeliveryMode === 'PREVIEW' && otpPreviewCode && (
+                <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200">
+                  <p className="font-semibold">
+                    Mode prévisualisation OTP (aucun fournisseur email/WhatsApp branché)
+                  </p>
+                  <p className="mt-1">
+                    Code généré et haché côté serveur :{' '}
+                    <span className="font-mono-tabular font-bold text-sm tracking-widest ml-1">
+                      {otpPreviewCode}
+                    </span>
+                  </p>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Code OTP à 6 chiffres
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="000000"
+                  className="w-full h-11 px-3 font-mono-tabular text-center text-lg tracking-[0.4em] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1EA8E7]/40 focus:border-[#1EA8E7]"
+                />
+              </div>
+
+              {error && (
+                <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {error}
+                </p>
+              )}
+
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="px-4 h-10 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+                >
+                  Précédent
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 h-10 text-sm font-semibold rounded-lg bg-[#1EA8E7] hover:bg-[#1793CE] text-white transition-colors cursor-pointer"
+                >
+                  Valider le code & configurer le shop
+                </button>
+              </div>
+            </form>
+          )}
+
+          {step === 3 && (
+            <form onSubmit={handleComplete} className="space-y-4">
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  Configurez votre premier shop (Siège)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Formule choisie : <strong>{selectedPlanDef.label}</strong> ({selectedPlanDef.shopsLabel}).
+                  Aucun paiement aujourd’hui : 14 jours complets offerts.
+                </p>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3.5">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Nom de votre agence principale
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={nomAgence}
+                    onChange={(e) => setNomAgence(e.target.value)}
+                    placeholder="Ex: Bureau Gombe Centre"
+                    className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1EA8E7]/40 focus:border-[#1EA8E7]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Code agence court
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={12}
+                    value={codeAgence}
+                    onChange={(e) => setCodeAgence(e.target.value.toUpperCase())}
+                    placeholder="KIN-GOM"
+                    className="w-full h-10 px-3 font-mono-tabular text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1EA8E7]/40 focus:border-[#1EA8E7]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Ville
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={ville}
+                    onChange={(e) => setVille(e.target.value)}
+                    placeholder="Kinshasa"
+                    className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1EA8E7]/40 focus:border-[#1EA8E7]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Commune / Quartier
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={commune}
+                    onChange={(e) => setCommune(e.target.value)}
+                    placeholder="Gombe"
+                    className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1EA8E7]/40 focus:border-[#1EA8E7]"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">
+                <ShieldCheck className="w-4 h-4 text-[#1EA8E7] shrink-0 mt-0.5" />
+                <span>
+                  À l’expiration du jour 14, votre espace passe simplement en lecture seule sans
+                  aucune suppression de données. L’activation s’effectue ensuite par Mobile Money.
+                </span>
+              </div>
+
+              {error && (
+                <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {error}
+                </p>
+              )}
+
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="px-4 h-10 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+                >
+                  Précédent
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex-1 h-10 text-sm font-semibold rounded-lg bg-[#1EA8E7] hover:bg-[#1793CE] text-white transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {loading ? 'Création de votre espace...' : 'Démarrer mon essai gratuit (14 jours)'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
