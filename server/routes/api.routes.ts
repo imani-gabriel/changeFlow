@@ -10,6 +10,7 @@ import { ModuleController } from '../controllers/module.controller.ts';
 import { OrganisationController } from '../controllers/organisation.controller.ts';
 import { ReportController } from '../controllers/report.controller.ts';
 import { ShopController } from '../controllers/shop.controller.ts';
+import { requireSuperAdmin, SuperAdminController } from '../controllers/superadmin.controller.ts';
 import { TauxController } from '../controllers/taux.controller.ts';
 import { TransactionController } from '../controllers/transaction.controller.ts';
 import { TreasuryController } from '../controllers/treasury.controller.ts';
@@ -38,6 +39,31 @@ router.get('/shop/public', ShopController.publicShowcase);
 
 // Lot 3 : Écran TV des cours du jour (route publique affichée au comptoir)
 router.get('/tv/display', Lot3Controller.getPublicTvDisplay);
+
+// Phase 4 : Catalogue public des tarifs d'abonnements (USD & CDF) géré par l'éditeur
+router.get('/plans/public', SuperAdminController.publicPlans);
+
+// Phase 4 : Console Éditeur SaaS (strictement isolée de l'authentification des shops)
+router.get('/admin/status', SuperAdminController.status);
+router.post('/admin/login', SuperAdminController.login);
+router.post('/admin/logout', SuperAdminController.logout);
+router.get('/admin/overview', requireSuperAdmin, SuperAdminController.overview);
+router.get('/admin/analytics', requireSuperAdmin, SuperAdminController.analytics);
+router.get('/admin/organisations', requireSuperAdmin, SuperAdminController.listOrganisations);
+router.put('/admin/organisations/:id', requireSuperAdmin, SuperAdminController.updateOrganisation);
+router.get('/admin/payments', requireSuperAdmin, SuperAdminController.listPayments);
+router.post('/admin/payments/:id/resolve', requireSuperAdmin, SuperAdminController.resolvePayment);
+router.get('/admin/plans', requireSuperAdmin, SuperAdminController.getPlans);
+router.put('/admin/plans-config', requireSuperAdmin, SuperAdminController.updatePlansConfig);
+router.put('/admin/plans/:plan', requireSuperAdmin, SuperAdminController.updatePlan);
+router.get('/admin/audit', requireSuperAdmin, SuperAdminController.listAudit);
+router.get('/admin/backups', requireSuperAdmin, SuperAdminController.listBackups);
+router.post('/admin/backups/run', requireSuperAdmin, SuperAdminController.runBackup);
+router.get(
+  '/admin/backups/:filename/download',
+  requireSuperAdmin,
+  SuperAdminController.downloadBackup
+);
 
 // Toutes les routes métier ci-dessous exigent une session valide
 router.use(requireAuth);

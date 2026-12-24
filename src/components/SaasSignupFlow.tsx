@@ -1,7 +1,14 @@
 import { ArrowLeft, Building2, Check, Mail, MessageSquare, Network, ShieldCheck, Store } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ApiService } from '../services/api';
-import type { BillingCycle, ShopUser, SubscriptionPlan, TenantContextSummary } from '../types/exchange';
+import type {
+  BillingCurrencyRdc,
+  BillingCycle,
+  SaasPricingCatalog,
+  ShopUser,
+  SubscriptionPlan,
+  TenantContextSummary,
+} from '../types/exchange';
 
 interface SaasSignupFlowProps {
   onClose: () => void;
@@ -48,6 +55,8 @@ const PLANS: Array<{
 
 export function SaasSignupFlow({ onClose, onAuthenticated }: SaasSignupFlowProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [catalog, setCatalog] = useState<SaasPricingCatalog | null>(null);
+  const [displayCurrency, setDisplayCurrency] = useState<BillingCurrencyRdc>('USD');
   const [plan, setPlan] = useState<SubscriptionPlan>('ESSENTIEL');
   const [cycle, setCycle] = useState<BillingCycle>('mensuel');
   const [nomEnseigne, setNomEnseigne] = useState('');
@@ -70,7 +79,41 @@ export function SaasSignupFlow({ onClose, onAuthenticated }: SaasSignupFlowProps
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const selectedPlanDef = PLANS.find((p) => p.id === plan) ?? PLANS[0];
+  useEffect(() => {
+    ApiService.getPublicPlans()
+      .then((data) => {
+        setCatalog(data);
+        setDisplayCurrency(data.devise_facturation_defaut);
+      })
+      .catch(() => {});
+  }, []);
+
+  const planCards = PLANS.map((fallback) => {
+    const live = catalog?.plans.find((p) => p.plan_abonnement === fallback.id);
+    if (!live) return fallback;
+    return {
+      ...fallback,
+      label: live.label,
+      subtitle: live.description,
+      monthly:
+        displayCurrency === 'CDF' ? Number(live.prix_mensuel_cdf) : Number(live.prix_mensuel_usd),
+      annual:
+        displayCurrency === 'CDF' ? Number(live.prix_annuel_cdf) : Number(live.prix_annuel_usd),
+      shopsLabel:
+        live.max_shops === null
+          ? 'Shops illimités'
+          : live.max_shops === 1
+          ? '1 shop inclus'
+          : `Jusqu’à ${live.max_shops} shops`,
+    };
+  });
+
+  const formatPlanPrice = (amount: number) =>
+    displayCurrency === 'CDF'
+      ? `${Math.round(amount).toLocaleString('fr-FR')} CDF`
+      : `${amount.toLocaleString('fr-FR', { minimumFractionDigits: amount % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })} USD`;
+
+  const selectedPlanDef = planCards.find((p) => p.id === plan) ?? planCards[0];
   const destinataire = canal === 'whatsapp' ? telephone.trim() : email.trim().toLowerCase();
 
   const handleGoToStep2 = (e: FormEvent) => {
@@ -208,38 +251,56 @@ export function SaasSignupFlow({ onClose, onAuthenticated }: SaasSignupFlowProps
           {step === 1 && (
             <form onSubmit={handleGoToStep2} className="space-y-5">
               <div>
-                <div className="flex items-center justify-between gap-3 mb-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                   <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 uppercase tracking-wider">
                     Choisissez votre mode de travail
                   </p>
-                  <div className="inline-flex p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setCycle('mensuel')}
-                      className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
-                        cycle === 'mensuel'
-                          ? 'bg-white dark:bg-[#1E222A] text-slate-900 dark:text-white shadow-xs'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      Mensuel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCycle('annuel')}
-                      className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
-                        cycle === 'annuel'
-                          ? 'bg-white dark:bg-[#1E222A] text-[#1EA8E7] shadow-xs'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      Annuel (-17%)
-                    </button>
+                  <div className="flex items-center gap-2">
+                    <div className="inline-flex p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-[11px]">
+                      {(['USD', 'CDF'] as BillingCurrencyRdc[]).map((cur) => (
+                        <button
+                          key={cur}
+                          type="button"
+                          onClick={() => setDisplayCurrency(cur)}
+                          className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                            displayCurrency === cur
+                              ? 'bg-white dark:bg-[#1E222A] text-slate-900 dark:text-white shadow-xs'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          {cur}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="inline-flex p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setCycle('mensuel')}
+                        className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                          cycle === 'mensuel'
+                            ? 'bg-white dark:bg-[#1E222A] text-slate-900 dark:text-white shadow-xs'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        Mensuel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCycle('annuel')}
+                        className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                          cycle === 'annuel'
+                            ? 'bg-white dark:bg-[#1E222A] text-[#1EA8E7] shadow-xs'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        Annuel (-17%)
+                      </button>
+                    </div>
                   </div>
                 </div>
 
                 <div className="grid sm:grid-cols-3 gap-2.5">
-                  {PLANS.map((item) => {
+                  {planCards.map((item) => {
                     const Icon = item.icon;
                     const active = plan === item.id;
                     const price = cycle === 'annuel' ? item.annual : item.monthly;
@@ -267,7 +328,7 @@ export function SaasSignupFlow({ onClose, onAuthenticated }: SaasSignupFlowProps
                           {item.subtitle}
                         </p>
                         <p className="font-mono-tabular text-sm font-bold text-[#1EA8E7] mt-2">
-                          {price} USD
+                          {formatPlanPrice(price)}
                           <span className="text-[11px] font-normal text-slate-500">
                             /{cycle === 'annuel' ? 'an' : 'mois'}
                           </span>

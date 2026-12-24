@@ -1,10 +1,15 @@
 import type {
+  AdminOrganisationSummary,
+  AdminOverviewKpis,
+  AdminUsageAnalytics,
   AgenceRecord,
   AgenceZoneSummary,
   AlerteConformiteRecord,
+  AuditAdminEntry,
   AuditLogEntry,
   AuthStatus,
   BackupInfo,
+  BillingCurrencyRdc,
   BillingCycle,
   CaisseSession,
   CalculEchangeResult,
@@ -22,10 +27,14 @@ import type {
   PieceIdentiteType,
   PublicShopShowcase,
   RapportZSummary,
+  SaasPlanRecord,
+  SaasPricingCatalog,
   ShopModulesConfig,
   ShopProfile,
   ShopUser,
   SubscriptionPlan,
+  SuperAdminStatus,
+  SuperAdminUser,
   TauxEchange,
   TenantContextSummary,
   TransactionRecord,
@@ -208,9 +217,15 @@ export const ApiService = {
     return res.data;
   },
 
+  async getPublicPlans(): Promise<SaasPricingCatalog> {
+    const res = await request<{ data: SaasPricingCatalog }>('/api/plans/public');
+    return res.data;
+  },
+
   async requestPaymentActivation(payload: {
     plan_abonnement: SubscriptionPlan;
     cycle_facturation: BillingCycle;
+    devise_paiement: BillingCurrencyRdc;
     operateur: PaymentOperatorRdc;
     numero_source: string;
   }): Promise<PaiementAbonnementRecord> {
@@ -862,6 +877,188 @@ export const ApiService = {
     if (!res.ok) {
       const payload = await res.json().catch(() => ({}));
       throw new Error(payload?.error || `Impossible de générer le PDF BCC (${res.status})`);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+};
+
+// Session Bearer Super-Admin strictement séparée de celle des bureaux de change
+let inMemoryAdminToken: string | null = null;
+
+async function adminRequest<T>(url: string, options?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options?.headers as Record<string, string>) ?? {}),
+  };
+  if (inMemoryAdminToken) {
+    headers['Authorization'] = `Bearer ${inMemoryAdminToken}`;
+  }
+  const res = await fetch(url, { ...options, headers });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(payload?.error || `Erreur console éditeur (${res.status})`);
+  }
+  return payload as T;
+}
+
+export const SuperAdminApiService = {
+  async getStatus(): Promise<SuperAdminStatus> {
+    const res = await adminRequest<{ data: SuperAdminStatus }>('/api/admin/status');
+    return res.data;
+  },
+
+  async login(passcode: string, email?: string, nomComplet?: string): Promise<{ token: string; admin: SuperAdminUser }> {
+    const res = await adminRequest<{ data: { token: string; admin: SuperAdminUser } }>(
+      '/api/admin/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ passcode, email, nom_complet: nomComplet }),
+      }
+    );
+    inMemoryAdminToken = res.data.token;
+    return res.data;
+  },
+
+  async logout(): Promise<void> {
+    try {
+      await adminRequest('/api/admin/logout', { method: 'POST' });
+    } finally {
+      inMemoryAdminToken = null;
+    }
+  },
+
+  async getOverview(): Promise<AdminOverviewKpis> {
+    const res = await adminRequest<{ data: AdminOverviewKpis }>('/api/admin/overview');
+    return res.data;
+  },
+
+  async getAnalytics(days = 14): Promise<AdminUsageAnalytics> {
+    const res = await adminRequest<{ data: AdminUsageAnalytics }>(
+      `/api/admin/analytics?days=${days}`
+    );
+    return res.data;
+  },
+
+  async listOrganisations(): Promise<AdminOrganisationSummary[]> {
+    const res = await adminRequest<{ data: AdminOrganisationSummary[] }>('/api/admin/organisations');
+    return res.data;
+  },
+
+  async updateOrganisation(
+    id: number,
+    input: {
+      plan_abonnement?: SubscriptionPlan;
+      statut_abonnement?: string;
+      max_shops?: number | null | '';
+      prolonger_jours?: number;
+      notes_support?: string;
+    }
+  ): Promise<AdminOrganisationSummary> {
+    const res = await adminRequest<{ data: AdminOrganisationSummary }>(
+      `/api/admin/organisations/${id}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(input),
+      }
+    );
+    return res.data;
+  },
+
+  async listPayments(): Promise<PaiementAbonnementRecord[]> {
+    const res = await adminRequest<{ data: PaiementAbonnementRecord[] }>('/api/admin/payments');
+    return res.data;
+  },
+
+  async resolvePayment(
+    id: number,
+    action: 'VALIDE' | 'ECHOUE',
+    noteAdmin = ''
+  ): Promise<PaiementAbonnementRecord> {
+    const res = await adminRequest<{ data: PaiementAbonnementRecord }>(
+      `/api/admin/payments/${id}/resolve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ action, note_admin: noteAdmin }),
+      }
+    );
+    return res.data;
+  },
+
+  async getPlans(): Promise<SaasPricingCatalog> {
+    const res = await adminRequest<{ data: SaasPricingCatalog }>('/api/admin/plans');
+    return res.data;
+  },
+
+  async updatePlansConfig(input: {
+    devise_facturation_defaut: BillingCurrencyRdc;
+    taux_usd_cdf_saas: string | number;
+    auto_recalc_cdf?: boolean;
+  }): Promise<SaasPricingCatalog> {
+    const res = await adminRequest<{ data: SaasPricingCatalog }>('/api/admin/plans-config', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  async updatePlan(
+    plan: SubscriptionPlan,
+    input: {
+      label?: string;
+      description?: string;
+      devise_defaut?: BillingCurrencyRdc;
+      prix_mensuel_usd?: string | number;
+      prix_annuel_usd?: string | number;
+      prix_mensuel_cdf?: string | number;
+      prix_annuel_cdf?: string | number;
+      max_shops?: number | null | '';
+      actif?: boolean;
+    }
+  ): Promise<SaasPlanRecord> {
+    const res = await adminRequest<{ data: SaasPlanRecord }>(`/api/admin/plans/${plan}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    return res.data;
+  },
+
+  async listAudit(limit = 100): Promise<AuditAdminEntry[]> {
+    const res = await adminRequest<{ data: AuditAdminEntry[] }>(`/api/admin/audit?limit=${limit}`);
+    return res.data;
+  },
+
+  async listBackups(): Promise<{
+    info: BackupInfo;
+    files: Array<{ filename: string; size_bytes: number; created_at: string }>;
+  }> {
+    const res = await adminRequest<{
+      data: {
+        info: BackupInfo;
+        files: Array<{ filename: string; size_bytes: number; created_at: string }>;
+      };
+    }>('/api/admin/backups');
+    return res.data;
+  },
+
+  async runBackup(): Promise<{ filename: string; size_bytes: number; created_at: string }> {
+    const res = await adminRequest<{
+      data: { filename: string; size_bytes: number; created_at: string };
+    }>('/api/admin/backups/run', { method: 'POST' });
+    return res.data;
+  },
+
+  async downloadBackupBlob(filename: string): Promise<string> {
+    const headers: Record<string, string> = {};
+    if (inMemoryAdminToken) {
+      headers['Authorization'] = `Bearer ${inMemoryAdminToken}`;
+    }
+    const res = await fetch(`/api/admin/backups/${encodeURIComponent(filename)}/download`, {
+      headers,
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload?.error || `Échec téléchargement (${res.status})`);
     }
     const blob = await res.blob();
     return URL.createObjectURL(blob);

@@ -1,6 +1,7 @@
 import db from '../config/database.ts';
 import type {
   AuditAdminEntry,
+  BillingCurrencyRdc,
   BillingCycle,
   DeploymentMode,
   OrganisationRecord,
@@ -41,6 +42,8 @@ interface RawPaiementRow {
   plan_abonnement: SubscriptionPlan;
   cycle_facturation: BillingCycle;
   montant_usd: number | string;
+  devise_paiement?: BillingCurrencyRdc;
+  montant_devise?: number | string | null;
   operateur: PaymentOperatorRdc;
   numero_source: string;
   statut: PaymentStatus;
@@ -81,6 +84,8 @@ function mapPaiement(row: RawPaiementRow): PaiementAbonnementRecord {
     plan_abonnement: row.plan_abonnement,
     cycle_facturation: row.cycle_facturation,
     montant_usd: formatAmount2(row.montant_usd),
+    devise_paiement: row.devise_paiement === 'CDF' ? 'CDF' : 'USD',
+    montant_devise: formatAmount2(row.montant_devise ?? row.montant_usd),
     operateur: row.operateur,
     numero_source: row.numero_source,
     statut: row.statut,
@@ -267,6 +272,8 @@ export class OrganisationModel {
     plan_abonnement: SubscriptionPlan;
     cycle_facturation: BillingCycle;
     montant_usd: string;
+    devise_paiement: BillingCurrencyRdc;
+    montant_devise: string;
     operateur: PaymentOperatorRdc;
     numero_source: string;
   }): PaiementAbonnementRecord {
@@ -275,8 +282,8 @@ export class OrganisationModel {
         `
         INSERT INTO PAIEMENT_ABONNEMENT (
           reference, id_organisation, plan_abonnement, cycle_facturation,
-          montant_usd, operateur, numero_source, statut
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'EN_ATTENTE')
+          montant_usd, devise_paiement, montant_devise, operateur, numero_source, statut
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'EN_ATTENTE')
       `
       )
       .run(
@@ -285,6 +292,8 @@ export class OrganisationModel {
         data.plan_abonnement,
         data.cycle_facturation,
         data.montant_usd,
+        data.devise_paiement,
+        data.montant_devise,
         data.operateur,
         data.numero_source
       );

@@ -4,10 +4,12 @@ import http from 'http';
 import path from 'path';
 import { initializeDatabase } from './server/config/database.ts';
 import apiRoutes from './server/routes/api.routes.ts';
+import { BackupService } from './server/services/backup.service.ts';
 import { AppError } from './server/utils/errors.ts';
 
 async function bootstrap() {
   initializeDatabase();
+  BackupService.startDailyBackupScheduler();
 
   const app = express();
   const httpServer = http.createServer(app);

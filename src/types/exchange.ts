@@ -618,13 +618,39 @@ export interface TenantContextSummary {
   otp_verifie: boolean;
 }
 
+export type BillingCurrencyRdc = 'USD' | 'CDF';
+
+export interface SaasPlanRecord {
+  plan_abonnement: SubscriptionPlan;
+  label: string;
+  description: string;
+  devise_defaut: BillingCurrencyRdc;
+  prix_mensuel_usd: string;
+  prix_annuel_usd: string;
+  prix_mensuel_cdf: string;
+  prix_annuel_cdf: string;
+  max_shops: number | null;
+  actif: boolean;
+  updated_at: string;
+}
+
+export interface SaasPricingCatalog {
+  devise_facturation_defaut: BillingCurrencyRdc;
+  taux_usd_cdf_saas: string;
+  plans: SaasPlanRecord[];
+}
+
 export interface PaiementAbonnementRecord {
   id_paiement: number;
   reference: string;
   id_organisation: number;
+  nom_enseigne?: string;
+  code_org?: string;
   plan_abonnement: SubscriptionPlan;
   cycle_facturation: BillingCycle;
   montant_usd: string;
+  devise_paiement?: BillingCurrencyRdc;
+  montant_devise?: string;
   operateur: PaymentOperatorRdc;
   numero_source: string;
   statut: PaymentStatus;
@@ -632,6 +658,104 @@ export interface PaiementAbonnementRecord {
   note_admin: string;
   created_at: string;
   validated_at: string | null;
+}
+
+export interface SuperAdminUser {
+  id_super_admin: number;
+  email: string;
+  nom_complet: string;
+  derniere_connexion: string | null;
+}
+
+export interface SuperAdminStatus {
+  passcode_configured: boolean;
+  authenticated: boolean;
+  admin: SuperAdminUser | null;
+}
+
+export interface AdminOrganisationSummary extends OrganisationRecord {
+  statut_effectif: SubscriptionStatus;
+  jours_restants: number;
+  est_lecture_seule: boolean;
+  shops_total: number;
+  shops_actifs: number;
+  nb_utilisateurs: number;
+  nb_transactions: number;
+}
+
+export interface AdminOverviewKpis {
+  total_organisations: number;
+  essais_actifs: number;
+  abonnes_actifs: number;
+  expires: number;
+  suspendus: number;
+  paiements_en_attente: number;
+  mrr_usd: string;
+  arr_usd: string;
+  arpu_usd: string;
+  revenus_encaisses_usd: string;
+  revenus_encaisses_cdf: string;
+  taux_conversion_pct: string;
+  total_shops: number;
+  total_utilisateurs: number;
+  devise_facturation_defaut: BillingCurrencyRdc;
+  taux_usd_cdf_saas: string;
+}
+
+export interface AdminUsageAnalytics {
+  periode_jours: number;
+  activite_14_jours: Array<{
+    date: string;
+    label: string;
+    transactions: number;
+    inscriptions: number;
+    actions_audit: number;
+  }>;
+  heures_pointe: Array<{
+    heure: number;
+    label: string;
+    operations: number;
+  }>;
+  repartition_plans: Array<{
+    plan: SubscriptionPlan;
+    count: number;
+  }>;
+  repartition_statuts: Array<{
+    statut: SubscriptionStatus;
+    count: number;
+  }>;
+  repartition_operateurs: Array<{
+    operateur: PaymentOperatorRdc;
+    count: number;
+    montant_usd_equiv: string;
+  }>;
+  repartition_devises_paiement: Array<{
+    devise: BillingCurrencyRdc;
+    count: number;
+    montant_total: string;
+  }>;
+  adoption_fonctionnalites: Array<{
+    code: string;
+    label: string;
+    count: number;
+  }>;
+  top_organisations: Array<{
+    id_organisation: number;
+    nom_enseigne: string;
+    plan_abonnement: SubscriptionPlan;
+    operations: number;
+    utilisateurs: number;
+    shops: number;
+  }>;
+  funnel: Array<{
+    etape: string;
+    count: number;
+    pct: number;
+  }>;
+  top_paires_devises: Array<{
+    paire: string;
+    count: number;
+  }>;
 }
 
 export interface AuditAdminEntry {
@@ -644,3 +768,4 @@ export interface AuditAdminEntry {
   details: string;
   created_at: string;
 }
+

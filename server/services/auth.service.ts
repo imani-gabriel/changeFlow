@@ -4,6 +4,7 @@ import { AgencyModel } from '../models/agency.model.ts';
 import { AuditModel } from '../models/audit.model.ts';
 import { ModuleModel } from '../models/module.model.ts';
 import { OrganisationModel, SAAS_PLAN_QUOTAS } from '../models/organisation.model.ts';
+import { PlanModel } from '../models/plan.model.ts';
 import { UserModel } from '../models/user.model.ts';
 import { ModuleService } from './module.service.ts';
 import { OrganisationService } from './organisation.service.ts';
@@ -493,7 +494,8 @@ export class AuthService {
 
     const passwordHash = hashPinScrypt(password);
     const codeOrg = `ORG-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const planDef = SAAS_PLAN_QUOTAS[planRaw];
+    const livePlan = PlanModel.findByCode(planRaw);
+    const maxShops = livePlan ? livePlan.max_shops : SAAS_PLAN_QUOTAS[planRaw].max_shops;
 
     const runSignup = db.transaction(() => {
       const org = OrganisationModel.createOrganisation({
@@ -505,7 +507,7 @@ export class AuthService {
         password_hash: passwordHash,
         plan_abonnement: planRaw,
         cycle_facturation: cycle,
-        max_shops: planDef.max_shops,
+        max_shops: maxShops,
         otp_verifie: true,
         mode_deploiement: 'SAAS',
       });

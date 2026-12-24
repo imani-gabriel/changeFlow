@@ -25,8 +25,10 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
+import { AppSplashScreen } from './components/AppSplashScreen';
 import { AuthGate } from './components/AuthGate';
 import { CashierCounter } from './components/CashierCounter';
+import { ChangeFlowLogo } from './components/ChangeFlowLogo';
 import { ClientsKycManager } from './components/ClientsKycManager';
 import { ComplianceReportsManager } from './components/ComplianceReportsManager';
 import { CurrencyManager } from './components/CurrencyManager';
@@ -39,6 +41,7 @@ import { ReceiptModal } from './components/ReceiptModal';
 import { SetPinModal } from './components/SetPinModal';
 import { ShopProfileManager } from './components/ShopProfileManager';
 import { SubscriptionBanner } from './components/SubscriptionBanner';
+import { SuperAdminConsole } from './components/SuperAdminConsole';
 import { TransactionJournal } from './components/TransactionJournal';
 import { TreasuryManager } from './components/TreasuryManager';
 import { TvRateBoard } from './components/TvRateBoard';
@@ -208,6 +211,14 @@ function userHasPermission(user: ShopUser, perm?: PermissionCode): boolean {
 
 export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
+  const [splashMinDone, setSplashMinDone] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('ecran') === '1';
+  });
+  const [splashPhase, setSplashPhase] = useState<'visible' | 'exiting' | 'done'>(() => {
+    if (typeof window === 'undefined') return 'visible';
+    return new URLSearchParams(window.location.search).get('ecran') === '1' ? 'done' : 'visible';
+  });
   const [authStatus, setAuthStatus] = useState<AuthStatus>({
     admin_pin_configured: false,
     using_env_pin: false,
@@ -241,6 +252,10 @@ export default function App() {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('simulation') === '1';
   });
+  const [superAdminOpen, setSuperAdminOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('admin') === '1';
+  });
 
   useEffect(() => {
     const root = document.documentElement;
@@ -268,6 +283,23 @@ export default function App() {
       mounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (splashMinDone) return;
+    const timer = window.setTimeout(() => {
+      setSplashMinDone(true);
+    }, 1450);
+    return () => window.clearTimeout(timer);
+  }, [splashMinDone]);
+
+  useEffect(() => {
+    if (splashPhase !== 'visible' || authLoading || !splashMinDone) return;
+    setSplashPhase('exiting');
+    const exitTimer = window.setTimeout(() => {
+      setSplashPhase('done');
+    }, 360);
+    return () => window.clearTimeout(exitTimer);
+  }, [splashPhase, authLoading, splashMinDone]);
 
   useEffect(() => {
     if (!currentUser) {
@@ -379,6 +411,19 @@ export default function App() {
     }
   };
 
+  const closeSuperAdmin = () => {
+    setSuperAdminOpen(false);
+    if (typeof window !== 'undefined' && window.location.search.includes('admin=1')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('admin');
+      window.history.replaceState({}, '', url.pathname + url.search);
+    }
+  };
+
+  if (superAdminOpen) {
+    return <SuperAdminConsole onExit={closeSuperAdmin} />;
+  }
+
   if (simulationOpen) {
     return <OnboardingSimulation onExit={closeSimulation} />;
   }
@@ -397,21 +442,24 @@ export default function App() {
   }
 
   if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F9F9F9] dark:bg-[#14171D] text-sm text-slate-500">
-        Initialisation de ChangeFlow...
-      </div>
-    );
+    return <AppSplashScreen exiting={false} />;
   }
+
+  const splashOverlay =
+    splashPhase !== 'done' ? <AppSplashScreen exiting={splashPhase === 'exiting'} /> : null;
 
   if (!currentUser) {
     return (
-      <AuthGate
-        authStatus={authStatus}
-        onAuthenticated={handleAuthenticated}
-        onOpenPublicShowcase={() => setPublicVitrineOpen(true)}
-        onOpenSimulation={() => setSimulationOpen(true)}
-      />
+      <>
+        <AuthGate
+          authStatus={authStatus}
+          onAuthenticated={handleAuthenticated}
+          onOpenPublicShowcase={() => setPublicVitrineOpen(true)}
+          onOpenSimulation={() => setSimulationOpen(true)}
+          onOpenSuperAdmin={() => setSuperAdminOpen(true)}
+        />
+        {splashOverlay}
+      </>
     );
   }
 
@@ -480,9 +528,14 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigateTo(allowedNavItems[0]?.id ?? 'dashboard')}
-              className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
-              ChangeFlow
+              <ChangeFlowLogo
+                sizeClassName="w-8 h-8"
+                variant="surface"
+                className="rounded-lg p-0.5 shadow-none ring-0"
+              />
+              <span>ChangeFlow</span>
             </button>
           )}
           <button
@@ -571,8 +624,13 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="h-16 px-5 flex items-center justify-between border-b border-white/15">
-              <span className="font-display text-lg font-bold tracking-tight text-white">
-                ChangeFlow
+              <span className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-white">
+                <ChangeFlowLogo
+                  sizeClassName="w-8 h-8"
+                  variant="surface"
+                  className="rounded-lg p-0.5 shadow-none ring-0"
+                />
+                <span>ChangeFlow</span>
               </span>
               <button
                 type="button"
@@ -812,6 +870,8 @@ export default function App() {
         shopProfile={shopProfile}
         onClose={() => setModalReceipt(null)}
       />
+
+      {splashOverlay}
     </div>
   );
 }

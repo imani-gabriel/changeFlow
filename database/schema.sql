@@ -442,4 +442,24 @@ CREATE TABLE IF NOT EXISTS AUDIT_ADMIN (
 CREATE INDEX IF NOT EXISTS idx_audit_admin_date
     ON AUDIT_ADMIN (created_at DESC);
 
+-- 22. Table PLAN_TARIF_SAAS (Catalogue tarifaire dynamique administrable en USD & CDF uniquement)
+CREATE TABLE IF NOT EXISTS PLAN_TARIF_SAAS (
+    plan_abonnement   TEXT PRIMARY KEY CHECK (plan_abonnement IN ('ESSENTIEL', 'PRO', 'ENTREPRISE')),
+    label             TEXT NOT NULL,
+    description       TEXT NOT NULL DEFAULT '',
+    devise_defaut     TEXT NOT NULL DEFAULT 'USD' CHECK (devise_defaut IN ('USD', 'CDF')),
+    prix_mensuel_usd  DECIMAL(18, 2) NOT NULL CHECK (prix_mensuel_usd > 0),
+    prix_annuel_usd   DECIMAL(18, 2) NOT NULL CHECK (prix_annuel_usd > 0),
+    prix_mensuel_cdf  DECIMAL(18, 2) NOT NULL CHECK (prix_mensuel_cdf > 0),
+    prix_annuel_cdf   DECIMAL(18, 2) NOT NULL CHECK (prix_annuel_cdf > 0),
+    max_shops         INTEGER CHECK (max_shops IS NULL OR max_shops >= 1),
+    actif             INTEGER NOT NULL DEFAULT 1 CHECK (actif IN (0, 1)),
+    updated_at        TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
 
+-- 23. Table SAAS_CONFIG (Paramètres globaux de facturation éditeur : devise par défaut & taux USD/CDF)
+CREATE TABLE IF NOT EXISTS SAAS_CONFIG (
+    cle        TEXT PRIMARY KEY,
+    valeur     TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);

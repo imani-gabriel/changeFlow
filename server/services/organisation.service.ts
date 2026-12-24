@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type {
+  BillingCurrencyRdc,
   BillingCycle,
   DeploymentMode,
   PaiementAbonnementRecord,
@@ -8,6 +9,7 @@ import type {
   TenantContextSummary,
 } from '../../src/types/exchange.ts';
 import { OrganisationModel, SAAS_PLAN_QUOTAS } from '../models/organisation.model.ts';
+import { PlanModel } from '../models/plan.model.ts';
 import { AppError } from '../utils/errors.ts';
 
 const VALID_OPERATORS: PaymentOperatorRdc[] = [
@@ -80,6 +82,7 @@ export class OrganisationService {
     input: {
       plan_abonnement?: string;
       cycle_facturation?: string;
+      devise_paiement?: string;
       operateur?: string;
       numero_source?: string;
     }
@@ -95,6 +98,15 @@ export class OrganisationService {
     }
 
     const cycle: BillingCycle = input.cycle_facturation === 'annuel' ? 'annuel' : 'mensuel';
+    const rawDevise = String(input.devise_paiement || PlanModel.getDefaultCurrency()).toUpperCase();
+    if (rawDevise !== 'USD' && rawDevise !== 'CDF') {
+      throw new AppError(
+        'Devise de paiement non prise en charge. En RDC, seuls USD (Dollar) et CDF (Franc Congolais) sont acceptés.',
+        400
+      );
+    }
+    const devisePaiement: BillingCurrencyRdc = rawDevise;
+
     const operateur = String(input.operateur || '').trim() as PaymentOperatorRdc;
     if (!VALID_OPERATORS.includes(operateur)) {
       throw new AppError('Choisissez un opérateur valide (M-Pesa, Airtel Money, Orange Money ou Virement).', 400);
@@ -108,9 +120,20 @@ export class OrganisationService {
       );
     }
 
-    // Tarif toujours calculé côté serveur à partir du catalogue officiel
-    const planDef = SAAS_PLAN_QUOTAS[plan];
-    const amountUsd = (cycle === 'annuel' ? planDef.prix_annuel : planDef.prix_mensuel).toFixed(2);
+    // Tarifs toujours calculés côté serveur à partir du catalogue officiel éditable par l'admin
+    const livePlan = PlanModel.findByCode(plan);
+    const fallbackDef = SAAS_PLAN_QUOTAS[plan];
+    const amountUsdNum = livePlan
+      ? Number(cycle === 'annuel' ? livePlan.prix_annuel_usd : livePlan.prix_mensuel_usd)
+      : cycle === 'annuel'
+      ? fallbackDef.prix_annuel
+      : fallbackDef.prix_mensuel;
+    const amountCdfNum = livePlan
+      ? Number(cycle === 'annuel' ? livePlan.prix_annuel_cdf : livePlan.prix_mensuel_cdf)
+      : Math.round(amountUsdNum * Number(PlanModel.getUsdCdfRate()));
+
+    const amountUsd = amountUsdNum.toFixed(2);
+    const amountDevise = (devisePaiement === 'CDF' ? amountCdfNum : amountUsdNum).toFixed(2);
 
     const now = new Date();
     const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
@@ -124,6 +147,8 @@ export class OrganisationService {
       plan_abonnement: plan,
       cycle_facturation: cycle,
       montant_usd: amountUsd,
+      devise_paiement: devisePaiement,
+      montant_devise: amountDevise,
       operateur,
       numero_source: numeroSource,
     });

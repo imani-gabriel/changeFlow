@@ -88,4 +88,122 @@ export class BackupService {
       }
     }
   }
+
+  private static getBackupDir(): string {
+    const dir = path.resolve(process.cwd(), 'database', 'backups');
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    return dir;
+  }
+
+  private static pruneOldBackups(dir: string, keep = 14): void {
+    const files = fs
+      .readdirSync(dir)
+      .filter((f) => /^changeflow-(daily|manual)-[a-z0-9-]+\.sqlite$/i.test(f))
+      .map((f) => {
+        const full = path.join(dir, f);
+        return { name: f, mtimeMs: fs.statSync(full).mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    for (const old of files.slice(keep)) {
+      try {
+        fs.unlinkSync(path.join(dir, old.name));
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  static async createDailyBackup(
+    force = false,
+    actorLabel = 'Système (Auto)'
+  ): Promise<{ filename: string; size_bytes: number; created_at: string; skipped?: boolean }> {
+    const dir = this.getBackupDir();
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const ymd = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const filename = force
+      ? `changeflow-manual-${ymd}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(
+          now.getSeconds()
+        )}.sqlite`
+      : `changeflow-daily-${ymd}.sqlite`;
+
+    const targetPath = path.resolve(dir, filename);
+    if (!targetPath.startsWith(dir + path.sep)) {
+      throw new Error('Chemin de sauvegarde invalide.');
+    }
+
+    if (!force && fs.existsSync(targetPath)) {
+      const st = fs.statSync(targetPath);
+      return {
+        filename,
+        size_bytes: st.size,
+        created_at: st.mtime.toISOString(),
+        skipped: true,
+      };
+    }
+
+    await db.backup(targetPath);
+    const stat = fs.statSync(targetPath);
+    this.pruneOldBackups(dir, 14);
+
+    const nowSqlRow = db
+      .prepare("SELECT datetime('now', 'localtime') AS dt")
+      .get() as { dt: string };
+    UserModel.setShopConfig('last_backup_at', nowSqlRow.dt);
+    UserModel.setShopConfig('last_backup_by', actorLabel);
+
+    return {
+      filename,
+      size_bytes: stat.size,
+      created_at: nowSqlRow.dt,
+    };
+  }
+
+  static listStoredBackups(): Array<{ filename: string; size_bytes: number; created_at: string }> {
+    const dir = this.getBackupDir();
+    return fs
+      .readdirSync(dir)
+      .filter((f) => /^changeflow-(daily|manual)-[a-z0-9-]+\.sqlite$/i.test(f))
+      .map((f) => {
+        const stat = fs.statSync(path.join(dir, f));
+        return {
+          filename: f,
+          size_bytes: stat.size,
+          created_at: stat.mtime.toISOString().slice(0, 19).replace('T', ' '),
+        };
+      })
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  static resolveStoredBackupFile(filename: string): string | null {
+    const clean = String(filename || '').trim();
+    if (!/^changeflow-(daily|manual)-[a-z0-9-]+\.sqlite$/i.test(clean)) {
+      return null;
+    }
+    const dir = this.getBackupDir();
+    const resolved = path.resolve(dir, clean);
+    if (!resolved.startsWith(dir + path.sep) || !fs.existsSync(resolved)) {
+      return null;
+    }
+    return resolved;
+  }
+
+  static startDailyBackupScheduler(): void {
+    void this.createDailyBackup(false, 'Système (Auto)').catch((err) => {
+      console.error('Sauvegarde quotidienne initiale échouée:', err);
+    });
+
+    const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+    const timer = setInterval(() => {
+      void this.createDailyBackup(false, 'Système (Auto)').catch((err) => {
+        console.error('Sauvegarde quotidienne planifiée échouée:', err);
+      });
+    }, SIX_HOURS_MS);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+  }
 }

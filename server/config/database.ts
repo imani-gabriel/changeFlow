@@ -690,6 +690,69 @@ function migratePhase1MultiTenantSchema(): void {
   }
 }
 
+function migratePhase4PricingCatalog(): void {
+  // 1. Colonnes devise_paiement et montant_devise sur PAIEMENT_ABONNEMENT (USD ou CDF uniquement)
+  ensureColumn('PAIEMENT_ABONNEMENT', 'devise_paiement', "TEXT NOT NULL DEFAULT 'USD'");
+  ensureColumn('PAIEMENT_ABONNEMENT', 'montant_devise', 'DECIMAL(18, 2)');
+  if (tableExists('PAIEMENT_ABONNEMENT')) {
+    db.prepare(
+      'UPDATE PAIEMENT_ABONNEMENT SET montant_devise = montant_usd WHERE montant_devise IS NULL'
+    ).run();
+  }
+
+  // 2. Paramètres globaux de facturation éditeur (USD / CDF uniquement)
+  if (tableExists('SAAS_CONFIG')) {
+    db.prepare("INSERT OR IGNORE INTO SAAS_CONFIG (cle, valeur) VALUES ('devise_facturation_defaut', 'USD')").run();
+    db.prepare("INSERT OR IGNORE INTO SAAS_CONFIG (cle, valeur) VALUES ('taux_usd_cdf_saas', '2800.00')").run();
+  }
+
+  // 3. Catalogue des formules SaaS en USD & CDF
+  if (tableExists('PLAN_TARIF_SAAS')) {
+    const count = (
+      db.prepare('SELECT COUNT(*) AS count FROM PLAN_TARIF_SAAS').get() as { count: number }
+    ).count;
+    if (count === 0) {
+      const ins = db.prepare(`
+        INSERT INTO PLAN_TARIF_SAAS (
+          plan_abonnement, label, description, devise_defaut,
+          prix_mensuel_usd, prix_annuel_usd, prix_mensuel_cdf, prix_annuel_cdf,
+          max_shops, actif
+        ) VALUES (?, ?, ?, 'USD', ?, ?, ?, ?, ?, 1)
+      `);
+      ins.run(
+        'ESSENTIEL',
+        'Mono-Shop · Essentiel',
+        'Idéal bureau indépendant (Kinshasa) · Interface épurée',
+        29,
+        290,
+        81200,
+        812000,
+        1
+      );
+      ins.run(
+        'PRO',
+        'Multi-Zones · Pro',
+        'Pour réseaux urbains et équipes multi-caisses',
+        59,
+        590,
+        165200,
+        1652000,
+        3
+      );
+      ins.run(
+        'ENTREPRISE',
+        'Multi-Zones · Entreprise',
+        'Réseau national illimité, coffre et exports BCC',
+        99,
+        990,
+        277200,
+        2772000,
+        null
+      );
+    }
+  }
+}
+
 export function initializeDatabase(): void {
   migrateLegacyTablesIfNeeded();
 
@@ -710,7 +773,7 @@ export function initializeDatabase(): void {
   ensureInitialTreasurySeeded();
   ensureLot3Seeded();
   migratePhase1MultiTenantSchema();
+  migratePhase4PricingCatalog();
 }
 
 export default db;
-

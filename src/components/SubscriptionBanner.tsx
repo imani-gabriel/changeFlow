@@ -2,9 +2,11 @@ import { AlertTriangle, CheckCircle2, Clock, Lock, Smartphone, X } from 'lucide-
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiService } from '../services/api';
 import type {
+  BillingCurrencyRdc,
   BillingCycle,
   PaiementAbonnementRecord,
   PaymentOperatorRdc,
+  SaasPricingCatalog,
   SubscriptionPlan,
   TenantContextSummary,
 } from '../types/exchange';
@@ -13,18 +15,37 @@ interface SubscriptionBannerProps {
   organisation: TenantContextSummary | null;
 }
 
-const PLAN_PRICES: Record<SubscriptionPlan, { label: string; mensuel: number; annuel: number; shops: string }> = {
-  ESSENTIEL: { label: 'Essentiel', mensuel: 29, annuel: 290, shops: '1 shop' },
-  PRO: { label: 'Pro', mensuel: 59, annuel: 590, shops: '3 shops' },
-  ENTREPRISE: { label: 'Entreprise', mensuel: 99, annuel: 990, shops: 'Illimité' },
+const FALLBACK_PRICES: Record<
+  SubscriptionPlan,
+  {
+    label: string;
+    mensuel_usd: number;
+    annuel_usd: number;
+    mensuel_cdf: number;
+    annuel_cdf: number;
+    shops: string;
+  }
+> = {
+  ESSENTIEL: { label: 'Essentiel', mensuel_usd: 29, annuel_usd: 290, mensuel_cdf: 81200, annuel_cdf: 812000, shops: '1 shop' },
+  PRO: { label: 'Pro', mensuel_usd: 59, annuel_usd: 590, mensuel_cdf: 165200, annuel_cdf: 1652000, shops: '3 shops' },
+  ENTREPRISE: { label: 'Entreprise', mensuel_usd: 99, annuel_usd: 990, mensuel_cdf: 277200, annuel_cdf: 2772000, shops: 'Illimité' },
 };
 
 const OPERATORS: PaymentOperatorRdc[] = ['M-Pesa', 'Airtel Money', 'Orange Money', 'Virement'];
 
+function formatMoney(amount: number, currency: BillingCurrencyRdc): string {
+  if (currency === 'CDF') {
+    return `${Math.round(amount).toLocaleString('fr-FR')} CDF`;
+  }
+  return `${amount.toLocaleString('fr-FR', { minimumFractionDigits: amount % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })} USD`;
+}
+
 export function SubscriptionBanner({ organisation }: SubscriptionBannerProps) {
   const [modalOpen, setModalOpen] = useState(false);
+  const [catalog, setCatalog] = useState<SaasPricingCatalog | null>(null);
   const [plan, setPlan] = useState<SubscriptionPlan>('ESSENTIEL');
   const [cycle, setCycle] = useState<BillingCycle>('mensuel');
+  const [devisePaiement, setDevisePaiement] = useState<BillingCurrencyRdc>('USD');
   const [operateur, setOperateur] = useState<PaymentOperatorRdc>('M-Pesa');
   const [numeroSource, setNumeroSource] = useState('');
   const [payments, setPayments] = useState<PaiementAbonnementRecord[]>([]);
@@ -43,8 +64,12 @@ export function SubscriptionBanner({ organisation }: SubscriptionBannerProps) {
     if (!modalOpen) return;
     setLoading(true);
     setError(null);
-    ApiService.getOrganisationPayments()
-      .then((rows) => setPayments(rows))
+    Promise.all([ApiService.getOrganisationPayments(), ApiService.getPublicPlans()])
+      .then(([rows, cat]) => {
+        setPayments(rows);
+        setCatalog(cat);
+        setDevisePaiement(cat.devise_facturation_defaut);
+      })
       .catch((err) => setError((err as Error).message))
       .finally(() => setLoading(false));
   }, [modalOpen]);
@@ -59,7 +84,31 @@ export function SubscriptionBanner({ organisation }: SubscriptionBannerProps) {
     return null;
   }
 
-  const selectedPrice = PLAN_PRICES[plan][cycle];
+  const getPlanPrice = (p: SubscriptionPlan, cy: BillingCycle, cur: BillingCurrencyRdc): number => {
+    const live = catalog?.plans.find((row) => row.plan_abonnement === p);
+    if (live) {
+      if (cur === 'CDF') return Number(cy === 'annuel' ? live.prix_annuel_cdf : live.prix_mensuel_cdf);
+      return Number(cy === 'annuel' ? live.prix_annuel_usd : live.prix_mensuel_usd);
+    }
+    const fb = FALLBACK_PRICES[p];
+    if (cur === 'CDF') return cy === 'annuel' ? fb.annuel_cdf : fb.mensuel_cdf;
+    return cy === 'annuel' ? fb.annuel_usd : fb.mensuel_usd;
+  };
+
+  const getPlanLabel = (p: SubscriptionPlan): string => {
+    const live = catalog?.plans.find((row) => row.plan_abonnement === p);
+    return live ? live.label : FALLBACK_PRICES[p].label;
+  };
+
+  const getPlanShops = (p: SubscriptionPlan): string => {
+    const live = catalog?.plans.find((row) => row.plan_abonnement === p);
+    if (live) {
+      return live.max_shops === null ? 'Illimité' : live.max_shops === 1 ? '1 shop' : `${live.max_shops} shops`;
+    }
+    return FALLBACK_PRICES[p].shops;
+  };
+
+  const selectedPrice = getPlanPrice(plan, cycle, devisePaiement);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -70,13 +119,17 @@ export function SubscriptionBanner({ organisation }: SubscriptionBannerProps) {
       const created = await ApiService.requestPaymentActivation({
         plan_abonnement: plan,
         cycle_facturation: cycle,
+        devise_paiement: devisePaiement,
         operateur,
         numero_source: numeroSource.trim(),
       });
       setPayments((prev) => [created, ...prev]);
       setNumeroSource('');
       setSuccessMsg(
-        `Demande ${created.reference} enregistrée (${created.montant_usd} USD via ${created.operateur}). Elle sera validée par l’équipe ChangeFlow.`
+        `Demande ${created.reference} enregistrée (${formatMoney(
+          Number(created.montant_devise ?? created.montant_usd),
+          created.devise_paiement ?? 'USD'
+        )} via ${created.operateur}). Elle sera validée par l’équipe ChangeFlow.`
       );
     } catch (err) {
       setError((err as Error).message);
@@ -117,8 +170,8 @@ export function SubscriptionBanner({ organisation }: SubscriptionBannerProps) {
                   <span className="font-mono-tabular">{organisation.jours_restants}</span> jour(s)
                   restant(s).
                 </span>{' '}
-                Préparez votre activation Mobile Money pour éviter le passage automatique en lecture
-                seule.
+                Préparez votre activation Mobile Money (USD ou CDF) pour éviter le passage
+                automatique en lecture seule.
               </>
             )}
           </div>
@@ -150,7 +203,7 @@ export function SubscriptionBanner({ organisation }: SubscriptionBannerProps) {
                   Activation par Mobile Money
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {organisation.nom_enseigne} · Validation manuelle sous délai rapide
+                  {organisation.nom_enseigne} · Paiement en USD ou CDF uniquement
                 </p>
               </div>
               <button
@@ -179,35 +232,48 @@ export function SubscriptionBanner({ organisation }: SubscriptionBannerProps) {
                             : 'border-slate-200 dark:border-slate-700'
                         }`}
                       >
-                        <p className="text-xs font-bold text-slate-900 dark:text-white">
-                          {PLAN_PRICES[p].label}
+                        <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {getPlanLabel(p)}
                         </p>
-                        <p className="text-[11px] text-slate-500">{PLAN_PRICES[p].shops}</p>
+                        <p className="text-[11px] text-slate-500">{getPlanShops(p)}</p>
                         <p className="font-mono-tabular text-xs font-bold text-[#1EA8E7] mt-1">
-                          {PLAN_PRICES[p][cycle]} USD
+                          {formatMoney(getPlanPrice(p, cycle, devisePaiement), devisePaiement)}
                         </p>
                       </button>
                     );
                   })}
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      Cycle de facturation
+                      Devise (RDC)
+                    </label>
+                    <select
+                      value={devisePaiement}
+                      onChange={(e) => setDevisePaiement(e.target.value as BillingCurrencyRdc)}
+                      className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                    >
+                      <option value="USD">USD (Dollar)</option>
+                      <option value="CDF">CDF (Franc Congolais)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Cycle
                     </label>
                     <select
                       value={cycle}
                       onChange={(e) => setCycle(e.target.value as BillingCycle)}
                       className="w-full h-10 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
                     >
-                      <option value="mensuel">Mensuel ({PLAN_PRICES[plan].mensuel} USD)</option>
-                      <option value="annuel">Annuel ({PLAN_PRICES[plan].annuel} USD)</option>
+                      <option value="mensuel">Mensuel</option>
+                      <option value="annuel">Annuel</option>
                     </select>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      Opérateur de paiement
+                      Opérateur
                     </label>
                     <select
                       value={operateur}
@@ -260,7 +326,7 @@ export function SubscriptionBanner({ organisation }: SubscriptionBannerProps) {
                 >
                   {submitting
                     ? 'Envoi de la demande...'
-                    : `Soumettre ma demande (${selectedPrice} USD)`}
+                    : `Soumettre ma demande (${formatMoney(selectedPrice, devisePaiement)})`}
                 </button>
               </form>
 
@@ -274,38 +340,42 @@ export function SubscriptionBanner({ organisation }: SubscriptionBannerProps) {
                   <p className="text-xs text-slate-500">Aucune demande soumise pour le moment.</p>
                 ) : (
                   <div className="space-y-2">
-                    {payments.map((pay) => (
-                      <div
-                        key={pay.id_paiement}
-                        className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 flex items-center justify-between gap-3 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-mono-tabular font-semibold text-slate-900 dark:text-white">
-                            {pay.reference} · {pay.plan_abonnement} ({pay.cycle_facturation})
-                          </p>
-                          <p className="text-[11px] text-slate-500 truncate">
-                            {pay.operateur} · {pay.numero_source}
-                          </p>
+                    {payments.map((pay) => {
+                      const cur: BillingCurrencyRdc = pay.devise_paiement === 'CDF' ? 'CDF' : 'USD';
+                      const amt = Number(pay.montant_devise ?? pay.montant_usd);
+                      return (
+                        <div
+                          key={pay.id_paiement}
+                          className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-mono-tabular font-semibold text-slate-900 dark:text-white">
+                              {pay.reference} · {pay.plan_abonnement} ({pay.cycle_facturation})
+                            </p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {pay.operateur} · {pay.numero_source}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="font-mono-tabular font-bold text-slate-900 dark:text-white">
+                              {formatMoney(amt, cur)}
+                            </p>
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide ${
+                                pay.statut === 'VALIDE'
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : pay.statut === 'ECHOUE'
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-amber-600 dark:text-amber-400'
+                              }`}
+                            >
+                              {pay.statut === 'EN_ATTENTE' && <Clock className="w-3 h-3" />}
+                              {pay.statut}
+                            </span>
+                          </div>
                         </div>
-                        <div className="text-right shrink-0">
-                          <p className="font-mono-tabular font-bold text-slate-900 dark:text-white">
-                            {pay.montant_usd} USD
-                          </p>
-                          <span
-                            className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide ${
-                              pay.statut === 'VALIDE'
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : pay.statut === 'ECHOUE'
-                                ? 'text-rose-600 dark:text-rose-400'
-                                : 'text-amber-600 dark:text-amber-400'
-                            }`}
-                          >
-                            {pay.statut === 'EN_ATTENTE' && <Clock className="w-3 h-3" />}
-                            {pay.statut}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

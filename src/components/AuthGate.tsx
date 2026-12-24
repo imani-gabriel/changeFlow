@@ -2,6 +2,7 @@ import { Globe, KeyRound, Mail, QrCode, ShieldCheck, Store, UserCheck } from 'lu
 import { useState, type FormEvent } from 'react';
 import { ApiService } from '../services/api';
 import type { AuthStatus, ShopUser, TenantContextSummary } from '../types/exchange';
+import { ChangeFlowLogo } from './ChangeFlowLogo';
 import { QrScannerPanel } from './QrScannerPanel';
 import { SaasSignupFlow } from './SaasSignupFlow';
 
@@ -10,6 +11,7 @@ interface AuthGateProps {
   onAuthenticated: (user: ShopUser, organisation?: TenantContextSummary | null) => void;
   onOpenPublicShowcase?: () => void;
   onOpenSimulation?: () => void;
+  onOpenSuperAdmin?: () => void;
 }
 
 export function AuthGate({
@@ -17,6 +19,7 @@ export function AuthGate({
   onAuthenticated,
   onOpenPublicShowcase,
   onOpenSimulation,
+  onOpenSuperAdmin,
 }: AuthGateProps) {
   const [mode, setMode] = useState<'qr' | 'pin' | 'owner' | 'admin'>(() => {
     if (!authStatus.admin_pin_configured) return 'admin';
@@ -91,11 +94,16 @@ export function AuthGate({
     <div className="min-h-screen flex items-center justify-center bg-[#F9F9F9] dark:bg-[#14171D] p-4">
       <div className="w-full max-w-md acorn-card bg-white dark:bg-[#1E222A] border border-slate-200/80 dark:border-slate-800 rounded-2xl overflow-hidden">
         {/* Bandeau Acorn */}
-        <div className="px-6 py-5 bg-gradient-to-r from-[#1EA8E7] to-[#1662D4] text-white">
-          <p className="font-display text-xl font-bold tracking-tight">ChangeFlow</p>
-          <p className="text-xs text-white/85 mt-0.5">
-            Bureau de Change · Contrôle d'accès, PIN & Clé QR
-          </p>
+        <div className="px-6 py-5 bg-gradient-to-r from-[#1EA8E7] to-[#1662D4] text-white flex items-center gap-3.5">
+          <ChangeFlowLogo sizeClassName="w-11 h-11" variant="surface" className="rounded-xl p-0.5" />
+          <div className="min-w-0">
+            <p className="font-display text-xl font-bold tracking-tight leading-tight">
+              ChangeFlow
+            </p>
+            <p className="text-xs text-white/85 mt-0.5 truncate">
+              Bureau de Change · Contrôle d'accès, PIN & Clé QR
+            </p>
+          </div>
         </div>
 
         {/* Sélecteur de mode */}
@@ -392,7 +400,7 @@ export function AuthGate({
             </div>
           )}
 
-          {(onOpenPublicShowcase || onOpenSimulation) && (
+          {(onOpenPublicShowcase || onOpenSimulation || onOpenSuperAdmin) && (
             <div
               className={`${
                 isSaasMode ? 'mt-3 pt-3' : 'mt-5 pt-4 border-t border-slate-100 dark:border-slate-800'
@@ -415,6 +423,16 @@ export function AuthGate({
                   className="text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 underline-offset-2 hover:underline cursor-pointer"
                 >
                   Tester la simulation d'inscription (Optique A / B / C · Essai 14j)
+                </button>
+              )}
+              {onOpenSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={onOpenSuperAdmin}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-[#1EA8E7] cursor-pointer mt-1"
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  Espace Éditeur SaaS (Tarifs & Abonnés)
                 </button>
               )}
             </div>

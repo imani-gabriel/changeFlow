@@ -32,6 +32,7 @@ export class OrganisationController {
       const payment = OrganisationService.requestPaymentActivation(orgId, {
         plan_abonnement: req.body?.plan_abonnement,
         cycle_facturation: req.body?.cycle_facturation,
+        devise_paiement: req.body?.devise_paiement,
         operateur: req.body?.operateur,
         numero_source: req.body?.numero_source,
       });
