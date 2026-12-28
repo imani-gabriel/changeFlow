@@ -2,12 +2,16 @@ import { Globe, KeyRound, Mail, QrCode, ShieldCheck, Store, UserCheck } from 'lu
 import { useState, type FormEvent } from 'react';
 import { ApiService } from '../services/api';
 import type { AuthStatus, ShopUser, TenantContextSummary } from '../types/exchange';
+import { BRAND_THEMES, type BrandThemeId } from '../utils/brandTheme';
 import { ChangeFlowLogo } from './ChangeFlowLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 import { QrScannerPanel } from './QrScannerPanel';
 import { SaasSignupFlow } from './SaasSignupFlow';
 
 interface AuthGateProps {
   authStatus: AuthStatus;
+  brandTheme: BrandThemeId;
+  onChangeBrandTheme: (theme: BrandThemeId) => void;
   onAuthenticated: (user: ShopUser, organisation?: TenantContextSummary | null) => void;
   onOpenPublicShowcase?: () => void;
   onOpenSimulation?: () => void;
@@ -16,6 +20,8 @@ interface AuthGateProps {
 
 export function AuthGate({
   authStatus,
+  brandTheme,
+  onChangeBrandTheme,
   onAuthenticated,
   onOpenPublicShowcase,
   onOpenSimulation,
@@ -93,8 +99,8 @@ export function AuthGate({
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#F9F9F9] dark:bg-[#14171D] p-4">
       <div className="w-full max-w-md acorn-card bg-white dark:bg-[#1E222A] border border-slate-200/80 dark:border-slate-800 rounded-2xl overflow-hidden">
-        {/* Bandeau Acorn */}
-        <div className="px-6 py-5 bg-gradient-to-r from-[#1EA8E7] to-[#1662D4] text-white flex items-center gap-3.5">
+        {/* Bandeau thématique */}
+        <div className="brand-bg-banner px-6 py-5 text-white flex items-center gap-3.5 transition-colors">
           <ChangeFlowLogo sizeClassName="w-11 h-11" variant="surface" className="rounded-xl p-0.5" />
           <div className="min-w-0">
             <p className="font-display text-xl font-bold tracking-tight leading-tight">
@@ -122,7 +128,7 @@ export function AuthGate({
                 }}
                 className={`inline-flex items-center justify-center gap-1 py-2 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
                   mode === 'pin'
-                    ? 'bg-white dark:bg-[#1E222A] text-[#1EA8E7] shadow-xs'
+                    ? 'bg-white dark:bg-[#1E222A] brand-text shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -138,7 +144,7 @@ export function AuthGate({
               }}
               className={`inline-flex items-center justify-center gap-1 py-2 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
                 mode === 'qr'
-                  ? 'bg-white dark:bg-[#1E222A] text-[#1EA8E7] shadow-xs'
+                  ? 'bg-white dark:bg-[#1E222A] brand-text shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -153,7 +159,7 @@ export function AuthGate({
               }}
               className={`inline-flex items-center justify-center gap-1 py-2 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
                 mode === 'owner'
-                  ? 'bg-white dark:bg-[#1E222A] text-[#1EA8E7] shadow-xs'
+                  ? 'bg-white dark:bg-[#1E222A] brand-text shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -168,7 +174,7 @@ export function AuthGate({
               }}
               className={`inline-flex items-center justify-center gap-1 py-2 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
                 mode === 'admin'
-                  ? 'bg-white dark:bg-[#1E222A] text-[#1EA8E7] shadow-xs'
+                  ? 'bg-white dark:bg-[#1E222A] brand-text shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -243,7 +249,7 @@ export function AuthGate({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full h-10 text-sm font-semibold rounded-lg bg-[#1EA8E7] hover:bg-[#1793CE] text-white transition-colors cursor-pointer disabled:opacity-50"
+                className="brand-btn w-full h-10 text-sm font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50"
               >
                 {loading ? 'Vérification...' : 'Ouvrir mon guichet'}
               </button>
@@ -325,7 +331,7 @@ export function AuthGate({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full h-10 text-sm font-semibold rounded-lg bg-[#1EA8E7] hover:bg-[#1793CE] text-white transition-colors cursor-pointer disabled:opacity-50"
+                className="brand-btn w-full h-10 text-sm font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50"
               >
                 {loading ? 'Connexion...' : 'Ouvrir mon espace bureau'}
               </button>
@@ -376,7 +382,7 @@ export function AuthGate({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full h-10 text-sm font-semibold rounded-lg bg-[#1EA8E7] hover:bg-[#1793CE] text-white transition-colors cursor-pointer disabled:opacity-50"
+                className="brand-btn w-full h-10 text-sm font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50"
               >
                 {loading
                   ? 'Vérification...'
@@ -392,7 +398,7 @@ export function AuthGate({
               <button
                 type="button"
                 onClick={() => setSignupOpen(true)}
-                className="w-full h-10 inline-flex items-center justify-center gap-2 text-xs font-semibold rounded-lg border border-[#1EA8E7] text-[#1EA8E7] hover:bg-[#1EA8E7]/5 transition-colors cursor-pointer"
+                className="brand-btn-outline w-full h-10 inline-flex items-center justify-center gap-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer"
               >
                 <Store className="w-3.5 h-3.5" />
                 Nouveau bureau ? Essai gratuit 14 jours
@@ -429,7 +435,7 @@ export function AuthGate({
                 <button
                   type="button"
                   onClick={onOpenSuperAdmin}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-[#1EA8E7] cursor-pointer mt-1"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer mt-1"
                 >
                   <ShieldCheck className="w-3 h-3" />
                   Espace Éditeur SaaS (Tarifs & Abonnés)
@@ -437,6 +443,40 @@ export function AuthGate({
               )}
             </div>
           )}
+
+          <div className="mt-3">
+            <PWAInstallButton variant="auth" />
+          </div>
+
+          {/* Sélecteur rapide des 3 thèmes (même logo conservé) */}
+          <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">Thème</span>
+            <div className="flex items-center gap-1.5" role="group" aria-label="Choisir un thème">
+              {BRAND_THEMES.map((t) => {
+                const active = brandTheme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => onChangeBrandTheme(t.id)}
+                    title={`${t.name} (${t.badge})`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                      active
+                        ? 'border-slate-400 dark:border-slate-500 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold'
+                        : 'border-transparent text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/10"
+                      style={{ backgroundColor: t.primarySwatch }}
+                      aria-hidden="true"
+                    />
+                    {t.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
     </div>

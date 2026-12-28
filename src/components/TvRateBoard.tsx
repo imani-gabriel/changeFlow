@@ -4,6 +4,25 @@ import { ApiService } from '../services/api';
 import type { TvDisplayPayload } from '../types/exchange';
 import { formatDateTimeFr } from '../utils/format';
 
+const TV_RATES_CACHE_KEY = 'changeflow_last_tv_rates_v1';
+
+interface CachedTvPayload {
+  saved_at: string;
+  payload: TvDisplayPayload;
+}
+
+function readCachedTvPayload(): CachedTvPayload | null {
+  try {
+    const raw = window.localStorage.getItem(TV_RATES_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedTvPayload;
+    if (!parsed?.payload || !parsed?.saved_at) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 interface TvRateBoardProps {
   isAuthenticated: boolean;
   onExit: () => void;
@@ -13,6 +32,7 @@ export function TvRateBoard({ isAuthenticated, onExit }: TvRateBoardProps) {
   const [data, setData] = useState<TvDisplayPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [offlineSavedAt, setOfflineSavedAt] = useState<string | null>(null);
   const [clock, setClock] = useState(() => new Date());
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -21,8 +41,24 @@ export function TvRateBoard({ isAuthenticated, onExit }: TvRateBoardProps) {
       const payload = await ApiService.getTvDisplay();
       setData(payload);
       setError(null);
+      setOfflineSavedAt(null);
+      try {
+        window.localStorage.setItem(
+          TV_RATES_CACHE_KEY,
+          JSON.stringify({ saved_at: new Date().toISOString(), payload })
+        );
+      } catch {
+        // ignore storage quota errors
+      }
     } catch (err) {
-      setError((err as Error).message);
+      const cached = readCachedTvPayload();
+      if (cached) {
+        setData(cached.payload);
+        setOfflineSavedAt(cached.saved_at);
+        setError(null);
+      } else {
+        setError((err as Error).message);
+      }
     } finally {
       setLoading(false);
     }
@@ -134,6 +170,17 @@ export function TvRateBoard({ isAuthenticated, onExit }: TvRateBoardProps) {
           </div>
         </div>
       </header>
+
+      {/* Bandeau hors-ligne lorsque les derniers taux connus sont affichés */}
+      {offlineSavedAt && (
+        <div
+          role="status"
+          className="bg-amber-600/95 text-white px-6 sm:px-10 py-2 text-xs font-semibold text-center"
+        >
+          Mode hors ligne — Affichage des derniers taux publics enregistrés le{' '}
+          {formatDateTimeFr(offlineSavedAt)}.
+        </div>
+      )}
 
       {/* Zone centrale : Tableau des cours */}
       <main className="flex-1 px-6 sm:px-10 py-8 flex flex-col justify-center max-w-[1440px] w-full mx-auto">

@@ -10,6 +10,113 @@
     --acorn-primary-dark: #1967d2;
     --acorn-surface: #ffffff;
     --acorn-bg: #f9f9f9;
+
+    /* Thème de marque par défaut : Cobalt & Ciel (Actuel) */
+    --brand-primary: #1ea8e7;
+    --brand-primary-hover: #1793ce;
+    --brand-deep: #1662d4;
+    --brand-mid: #1b84e7;
+    --brand-accent: #10b981;
+    --brand-banner-from: #1ea8e7;
+    --brand-banner-to: #1662d4;
+    --brand-sidebar-from: #1ea8e7;
+    --brand-sidebar-via: #1b84e7;
+    --brand-sidebar-to: #1662d4;
+    --brand-text: #1ea8e7;
+    --brand-border: #1ea8e7;
+    --brand-ring: rgba(30, 168, 231, 0.35);
+    --brand-soft-bg: rgba(30, 168, 231, 0.08);
+    --brand-splash-bg: #ffffff;
+    --brand-splash-fg: #0f172a;
+    --brand-splash-sig: #1662d4;
+    --brand-splash-track: #f1f5f9;
+    --brand-progress-from: #1662d4;
+    --brand-progress-via: #1ea8e7;
+    --brand-progress-to: #10b981;
+  }
+
+  :root.dark {
+    --brand-sidebar-from: #162235;
+    --brand-sidebar-via: #121c2d;
+    --brand-sidebar-to: #0f172a;
+    --brand-splash-bg: #0f1318;
+    --brand-splash-fg: #f8fafc;
+    --brand-splash-sig: #4bb8f0;
+    --brand-splash-track: #1e293b;
+  }
+
+  /* Thème Émeraude & Or (Proposition 3) */
+  :root[data-brand-theme='emeraude'] {
+    --brand-primary: #065f46;
+    --brand-primary-hover: #047857;
+    --brand-deep: #064e3b;
+    --brand-mid: #065f46;
+    --brand-accent: #c59b27;
+    --brand-banner-from: #065f46;
+    --brand-banner-to: #047857;
+    --brand-sidebar-from: #064e3b;
+    --brand-sidebar-via: #065f46;
+    --brand-sidebar-to: #047857;
+    --brand-text: #065f46;
+    --brand-border: #065f46;
+    --brand-ring: rgba(6, 95, 70, 0.3);
+    --brand-soft-bg: rgba(6, 95, 70, 0.08);
+    --brand-splash-bg: #ffffff;
+    --brand-splash-fg: #0f172a;
+    --brand-splash-sig: #065f46;
+    --brand-splash-track: #ecfdf5;
+    --brand-progress-from: #065f46;
+    --brand-progress-via: #c59b27;
+    --brand-progress-to: #10b981;
+  }
+
+  :root.dark[data-brand-theme='emeraude'] {
+    --brand-sidebar-from: #052e23;
+    --brand-sidebar-via: #063d2e;
+    --brand-sidebar-to: #04251c;
+    --brand-text: #34d399;
+    --brand-border: #10b981;
+    --brand-splash-bg: #071914;
+    --brand-splash-fg: #f8fafc;
+    --brand-splash-sig: #34d399;
+    --brand-splash-track: rgba(255, 255, 255, 0.12);
+  }
+
+  /* Thème Indigo & Cyan (Proposition 4) */
+  :root[data-brand-theme='indigo'] {
+    --brand-primary: #0b132b;
+    --brand-primary-hover: #1c2541;
+    --brand-deep: #0b132b;
+    --brand-mid: #121d3a;
+    --brand-accent: #38bdf8;
+    --brand-banner-from: #0b132b;
+    --brand-banner-to: #1c2541;
+    --brand-sidebar-from: #0b132b;
+    --brand-sidebar-via: #121d3a;
+    --brand-sidebar-to: #1c2541;
+    --brand-text: #0284c7;
+    --brand-border: #0b132b;
+    --brand-ring: rgba(56, 189, 248, 0.35);
+    --brand-soft-bg: rgba(11, 19, 43, 0.06);
+    --brand-splash-bg: #0b132b;
+    --brand-splash-fg: #ffffff;
+    --brand-splash-sig: #38bdf8;
+    --brand-splash-track: rgba(255, 255, 255, 0.15);
+    --brand-progress-from: #38bdf8;
+    --brand-progress-via: #7dd3fc;
+    --brand-progress-to: #ffffff;
+  }
+
+  :root.dark[data-brand-theme='indigo'] {
+    --brand-sidebar-from: #070d1e;
+    --brand-sidebar-via: #0b132b;
+    --brand-sidebar-to: #16203a;
+    --brand-text: #38bdf8;
+    --brand-border: #38bdf8;
+    --brand-splash-bg: #0b132b;
+    --brand-splash-fg: #ffffff;
+    --brand-splash-sig: #38bdf8;
+    --brand-splash-track: rgba(255, 255, 255, 0.15);
   }
 
   body {
@@ -26,6 +133,63 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+}
+
+.brand-bg-banner {
+  background-image: linear-gradient(90deg, var(--brand-banner-from), var(--brand-banner-to));
+}
+
+.brand-bg-sidebar {
+  background-image: linear-gradient(
+    180deg,
+    var(--brand-sidebar-from) 0%,
+    var(--brand-sidebar-via) 50%,
+    var(--brand-sidebar-to) 100%
+  );
+}
+
+.brand-btn {
+  background-color: var(--brand-primary);
+  color: #ffffff;
+}
+
+.brand-btn:hover {
+  background-color: var(--brand-primary-hover);
+}
+
+.brand-btn-outline {
+  border-color: var(--brand-border);
+  color: var(--brand-text);
+}
+
+.brand-btn-outline:hover {
+  background-color: var(--brand-soft-bg);
+}
+
+.brand-text {
+  color: var(--brand-text);
+}
+
+.brand-splash-surface {
+  background-color: var(--brand-splash-bg);
+  color: var(--brand-splash-fg);
+}
+
+.brand-splash-sig {
+  color: var(--brand-splash-sig);
+}
+
+.brand-splash-track {
+  background-color: var(--brand-splash-track);
+}
+
+.brand-progress-bar {
+  background-image: linear-gradient(
+    90deg,
+    var(--brand-progress-from),
+    var(--brand-progress-via),
+    var(--brand-progress-to)
+  );
 }
 
 .tabular-nums {

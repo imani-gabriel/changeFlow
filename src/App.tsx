@@ -33,8 +33,10 @@ import { ClientsKycManager } from './components/ClientsKycManager';
 import { ComplianceReportsManager } from './components/ComplianceReportsManager';
 import { CurrencyManager } from './components/CurrencyManager';
 import { Lot3OperationsHub } from './components/Lot3OperationsHub';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { OnboardingSimulation } from './components/OnboardingSimulation';
 import { PublicShopShowcase } from './components/PublicShopShowcase';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { QrScannerModal } from './components/QrScannerPanel';
 import { RateManager } from './components/RateManager';
 import { ReceiptModal } from './components/ReceiptModal';
@@ -47,6 +49,12 @@ import { TreasuryManager } from './components/TreasuryManager';
 import { TvRateBoard } from './components/TvRateBoard';
 import { UserOverviewManager } from './components/UserOverviewManager';
 import { ApiService } from './services/api';
+import {
+  applyBrandTheme,
+  BRAND_THEMES,
+  getStoredBrandTheme,
+  type BrandThemeId,
+} from './utils/brandTheme';
 import type {
   AuthStatus,
   ModuleKey,
@@ -234,6 +242,7 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
+  const [brandTheme, setBrandTheme] = useState<BrandThemeId>(() => getStoredBrandTheme());
 
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -265,6 +274,10 @@ export default function App() {
       root.classList.remove('dark');
     }
   }, [darkMode]);
+
+  useEffect(() => {
+    applyBrandTheme(brandTheme);
+  }, [brandTheme]);
 
   useEffect(() => {
     let mounted = true;
@@ -425,7 +438,13 @@ export default function App() {
   }
 
   if (simulationOpen) {
-    return <OnboardingSimulation onExit={closeSimulation} />;
+    return (
+      <OnboardingSimulation
+        onExit={closeSimulation}
+        brandTheme={brandTheme}
+        onChangeBrandTheme={setBrandTheme}
+      />
+    );
   }
 
   if (tvModeOpen) {
@@ -453,11 +472,14 @@ export default function App() {
       <>
         <AuthGate
           authStatus={authStatus}
+          brandTheme={brandTheme}
+          onChangeBrandTheme={setBrandTheme}
           onAuthenticated={handleAuthenticated}
           onOpenPublicShowcase={() => setPublicVitrineOpen(true)}
           onOpenSimulation={() => setSimulationOpen(true)}
           onOpenSuperAdmin={() => setSuperAdminOpen(true)}
         />
+        <OfflineIndicator />
         {splashOverlay}
       </>
     );
@@ -513,9 +535,9 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex bg-[#F9F9F9] dark:bg-[#14171D] text-[#4E4E4E] dark:text-slate-200">
-      {/* Sidebar Acorn Cobalt/Sky Blue Gradient */}
+      {/* Sidebar thématique */}
       <aside
-        className={`no-print hidden lg:flex lg:flex-col shrink-0 transition-[width] duration-200 ease-out rounded-r-2xl bg-gradient-to-b from-[#1EA8E7] via-[#1B84E7] to-[#1662D4] dark:from-[#162235] dark:via-[#121C2D] dark:to-[#0F172A] text-white ${
+        className={`brand-bg-sidebar no-print hidden lg:flex lg:flex-col shrink-0 transition-[width] duration-200 ease-out rounded-r-2xl text-white ${
           sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-[248px]'
         }`}
       >
@@ -587,29 +609,59 @@ export default function App() {
         </nav>
 
         {/* Pied de barre latérale */}
-        <div className="p-3.5 border-t border-white/15 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={handleLogout}
-            title="Fermer la session"
-            className={`inline-flex items-center gap-2 p-2 rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer ${
-              sidebarCollapsed ? 'mx-auto' : 'text-xs font-medium'
-            }`}
-          >
-            <LogOut className="w-4 h-4 shrink-0" />
-            {!sidebarCollapsed && <span>Déconnexion</span>}
-          </button>
+        <div className="p-3.5 border-t border-white/15 space-y-2.5">
+          <PWAInstallButton variant="sidebar" compact={sidebarCollapsed} />
 
           {!sidebarCollapsed && (
+            <div className="flex items-center justify-between px-2">
+              <span className="text-[11px] font-medium text-white/70">Thème</span>
+              <div className="flex items-center gap-1.5" role="group" aria-label="Thème de l'application">
+                {BRAND_THEMES.map((t) => {
+                  const active = brandTheme === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setBrandTheme(t.id)}
+                      title={`${t.name} (${t.badge})`}
+                      aria-label={`Activer le thème ${t.name}`}
+                      className={`w-5 h-5 rounded-full transition-transform cursor-pointer ring-offset-1 ${
+                        active
+                          ? 'ring-2 ring-white scale-110'
+                          : 'ring-1 ring-white/40 opacity-80 hover:opacity-100'
+                      }`}
+                      style={{ backgroundColor: t.primarySwatch }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => setDarkMode((prev) => !prev)}
-              aria-label={darkMode ? 'Passer au thème clair' : 'Passer au thème sombre'}
-              className="p-2 rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+              onClick={handleLogout}
+              title="Fermer la session"
+              className={`inline-flex items-center gap-2 p-2 rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer ${
+                sidebarCollapsed ? 'mx-auto' : 'text-xs font-medium'
+              }`}
             >
-              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              <LogOut className="w-4 h-4 shrink-0" />
+              {!sidebarCollapsed && <span>Déconnexion</span>}
             </button>
-          )}
+
+            {!sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={() => setDarkMode((prev) => !prev)}
+                aria-label={darkMode ? 'Passer au thème clair' : 'Passer au thème sombre'}
+                className="p-2 rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+              >
+                {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+            )}
+          </div>
         </div>
       </aside>
 
@@ -620,7 +672,7 @@ export default function App() {
           onClick={() => setMobileMenuOpen(false)}
         >
           <aside
-            className="w-72 h-full bg-gradient-to-b from-[#1EA8E7] via-[#1B84E7] to-[#1662D4] dark:from-[#162235] dark:to-[#0F172A] text-white flex flex-col"
+            className="brand-bg-sidebar w-72 h-full text-white flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="h-16 px-5 flex items-center justify-between border-b border-white/15">
@@ -645,7 +697,29 @@ export default function App() {
               {renderSidebarLinks('Exploitation', false)}
               {renderSidebarLinks('Administration', false)}
             </nav>
-            <div className="p-4 border-t border-white/15">
+            <div className="p-4 border-t border-white/15 space-y-3">
+              <PWAInstallButton variant="sidebar" />
+              <div className="flex items-center justify-between px-1">
+                <span className="text-xs text-white/75">Thème</span>
+                <div className="flex items-center gap-2" role="group" aria-label="Thème de l'application">
+                  {BRAND_THEMES.map((t) => {
+                    const active = brandTheme === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setBrandTheme(t.id)}
+                        title={t.name}
+                        aria-label={`Activer le thème ${t.name}`}
+                        className={`w-6 h-6 rounded-full cursor-pointer ${
+                          active ? 'ring-2 ring-white scale-110' : 'ring-1 ring-white/40 opacity-80'
+                        }`}
+                        style={{ backgroundColor: t.primarySwatch }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={handleLogout}
@@ -758,7 +832,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => navigateTo('caisse')}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#1EA8E7] hover:bg-[#1793CE] text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="brand-btn px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Nouveau change
               </button>
@@ -871,6 +945,7 @@ export default function App() {
         onClose={() => setModalReceipt(null)}
       />
 
+      <OfflineIndicator />
       {splashOverlay}
     </div>
   );

@@ -25,12 +25,25 @@ import {
   type AdminSubscriber,
 } from './AdminSaasSimulation';
 import { ImplementationChecklistSim } from './ImplementationChecklistSim';
+import type { BrandThemeId } from '../utils/brandTheme';
+import { LogoStudioSim } from './LogoStudioSim';
+import { MvpLandingShowcaseSim } from './MvpLandingShowcaseSim';
 
 interface OnboardingSimulationProps {
   onExit: () => void;
+  brandTheme: BrandThemeId;
+  onChangeBrandTheme: (theme: BrandThemeId) => void;
 }
 
-type OpticTab = 'todolist' | 'optique-a' | 'optique-b' | 'optique-c' | 'admin-saas' | 'comparatif';
+type OpticTab =
+  | 'vitrine-mvp'
+  | 'logos'
+  | 'todolist'
+  | 'optique-a'
+  | 'optique-b'
+  | 'optique-c'
+  | 'admin-saas'
+  | 'comparatif';
 type DemoShopStatus = 'ESSAI' | 'ACTIF' | 'EXPIRE' | 'SUSPENDU';
 
 interface OwnerZoneShop {
@@ -179,8 +192,12 @@ const INITIAL_ZONE_SHOPS: OwnerZoneShop[] = [
 
 const DEMO_LICENSE_KEY = 'CF-PRO-2026-RDC1';
 
-export function OnboardingSimulation({ onExit }: OnboardingSimulationProps) {
-  const [tab, setTab] = useState<OpticTab>('todolist');
+export function OnboardingSimulation({
+  onExit,
+  brandTheme,
+  onChangeBrandTheme,
+}: OnboardingSimulationProps) {
+  const [tab, setTab] = useState<OpticTab>('vitrine-mvp');
   const [syncedAdminSub, setSyncedAdminSub] = useState<AdminSubscriber | null>(null);
 
   // --- ÉTAT OPTIQUE A (Mono-Shop + Essai 14j) ---
@@ -661,6 +678,28 @@ export function OnboardingSimulation({ onExit }: OnboardingSimulationProps) {
         <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl overflow-x-auto">
           <button
             type="button"
+            onClick={() => setTab('vitrine-mvp')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tab === 'vitrine-mvp'
+                ? 'bg-white dark:bg-[#1E222A] brand-text shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Vitrine MVP
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('logos')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tab === 'logos'
+                ? 'bg-white dark:bg-[#1E222A] text-[#1EA8E7] shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Thèmes & Aperçus
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('todolist')}
             className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               tab === 'todolist'
@@ -744,6 +783,14 @@ export function OnboardingSimulation({ onExit }: OnboardingSimulationProps) {
       </div>
 
       <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        {/* ================= VITRINE MVP ================= */}
+        {tab === 'vitrine-mvp' && <MvpLandingShowcaseSim />}
+
+        {/* ================= THÈMES & APERÇUS ================= */}
+        {tab === 'logos' && (
+          <LogoStudioSim activeTheme={brandTheme} onApplyTheme={onChangeBrandTheme} />
+        )}
+
         {/* ================= OPTIQUE A ================= */}
         {tab === 'optique-a' && (
           <div className="space-y-6">

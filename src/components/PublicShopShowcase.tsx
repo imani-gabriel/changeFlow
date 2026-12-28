@@ -16,6 +16,25 @@ import { ApiService } from '../services/api';
 import type { PublicShopShowcase as PublicShowcaseData } from '../types/exchange';
 import { formatDateTimeFr } from '../utils/format';
 
+const SHOWCASE_CACHE_KEY = 'changeflow_last_public_showcase_v1';
+
+interface CachedShowcasePayload {
+  saved_at: string;
+  payload: PublicShowcaseData;
+}
+
+function readCachedShowcase(): CachedShowcasePayload | null {
+  try {
+    const raw = window.localStorage.getItem(SHOWCASE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedShowcasePayload;
+    if (!parsed?.payload || !parsed?.saved_at) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 interface PublicShopShowcaseProps {
   isAuthenticated: boolean;
   onGoToLoginOrApp: () => void;
@@ -45,16 +64,36 @@ export function PublicShopShowcase({
   const [data, setData] = useState<PublicShowcaseData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [offlineSavedAt, setOfflineSavedAt] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
     setLoading(true);
     ApiService.getPublicShopShowcase()
       .then((res) => {
-        if (mounted) setData(res);
+        if (!mounted) return;
+        setData(res);
+        setOfflineSavedAt(null);
+        setError(null);
+        try {
+          window.localStorage.setItem(
+            SHOWCASE_CACHE_KEY,
+            JSON.stringify({ saved_at: new Date().toISOString(), payload: res })
+          );
+        } catch {
+          // ignore storage quota errors
+        }
       })
       .catch((err) => {
-        if (mounted) setError((err as Error).message);
+        if (!mounted) return;
+        const cached = readCachedShowcase();
+        if (cached) {
+          setData(cached.payload);
+          setOfflineSavedAt(cached.saved_at);
+          setError(null);
+        } else {
+          setError((err as Error).message);
+        }
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -130,6 +169,15 @@ export function PublicShopShowcase({
       </header>
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        {offlineSavedAt && (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-300"
+          >
+            Mode hors ligne — Affichage des derniers taux publics enregistrés le{' '}
+            {formatDateTimeFr(offlineSavedAt)}.
+          </div>
+        )}
         {error && (
           <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 px-4 py-3 text-xs font-medium text-rose-700 dark:text-rose-400">
             {error}
