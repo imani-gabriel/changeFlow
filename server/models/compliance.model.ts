@@ -43,6 +43,7 @@ function mapAlerte(row: RawAlerteRow): AlerteConformiteRecord {
 
 export class ComplianceModel {
   static create(data: {
+    id_organisation?: number;
     type_alerte: string;
     severite: AlerteSeverite;
     id_transaction: number | null;
@@ -52,16 +53,18 @@ export class ComplianceModel {
     montant_usd_equiv: string;
     description: string;
   }): AlerteConformiteRecord {
+    const orgId = data.id_organisation ?? 1;
     const info = db
       .prepare(
         `
         INSERT INTO ALERTE_CONFORMITE (
-          type_alerte, severite, id_transaction, reference_tx,
+          id_organisation, type_alerte, severite, id_transaction, reference_tx,
           id_client, nom_client, montant_usd_equiv, description, statut
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OUVERTE')
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OUVERTE')
       `
       )
       .run(
+        orgId,
         data.type_alerte,
         data.severite,
         data.id_transaction,
@@ -72,24 +75,32 @@ export class ComplianceModel {
         data.description
       );
 
-    return this.findById(Number(info.lastInsertRowid))!;
+    return this.findById(Number(info.lastInsertRowid), orgId)!;
   }
 
-  static findById(id: number): AlerteConformiteRecord | undefined {
-    const row = db
-      .prepare('SELECT * FROM ALERTE_CONFORMITE WHERE id_alerte = ?')
-      .get(id) as RawAlerteRow | undefined;
+  static findById(id: number, idOrganisation?: number): AlerteConformiteRecord | undefined {
+    const row =
+      idOrganisation !== undefined
+        ? (db
+            .prepare('SELECT * FROM ALERTE_CONFORMITE WHERE id_alerte = ? AND id_organisation = ?')
+            .get(id, idOrganisation) as RawAlerteRow | undefined)
+        : (db.prepare('SELECT * FROM ALERTE_CONFORMITE WHERE id_alerte = ?').get(id) as
+            | RawAlerteRow
+            | undefined);
     return row ? mapAlerte(row) : undefined;
   }
 
-  static list(filters?: { statut?: string; limit?: number }): AlerteConformiteRecord[] {
-    const conditions: string[] = [];
-    const params: unknown[] = [];
+  static list(
+    filters?: { statut?: string; limit?: number },
+    idOrganisation = 1
+  ): AlerteConformiteRecord[] {
+    const conditions: string[] = ['id_organisation = ?'];
+    const params: unknown[] = [idOrganisation];
     if (filters?.statut && filters.statut !== 'TOUTES') {
       conditions.push('statut = ?');
       params.push(filters.statut);
     }
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
     const limit = Math.min(Math.max(filters?.limit ?? 120, 1), 300);
 
     const rows = db
@@ -108,16 +119,16 @@ export class ComplianceModel {
     return rows.map(mapAlerte);
   }
 
-  static countOpenToday(dateIso: string): number {
+  static countOpenToday(dateIso: string, idOrganisation = 1): number {
     const row = db
       .prepare(
         `
         SELECT COUNT(*) AS total
         FROM ALERTE_CONFORMITE
-        WHERE date(created_at) = date(?) AND statut = 'OUVERTE'
+        WHERE id_organisation = ? AND date(created_at) = date(?) AND statut = 'OUVERTE'
       `
       )
-      .get(dateIso) as { total: number };
+      .get(idOrganisation, dateIso) as { total: number };
     return row.total;
   }
 
@@ -125,7 +136,8 @@ export class ComplianceModel {
     id: number,
     statut: 'VERIFIEE' | 'CLASSEE',
     traiteePar: string,
-    noteTraitement: string
+    noteTraitement: string,
+    idOrganisation = 1
   ): AlerteConformiteRecord {
     db.prepare(
       `
@@ -134,10 +146,10 @@ export class ComplianceModel {
           traitee_par = ?,
           note_traitement = ?,
           traitee_at = datetime('now', 'localtime')
-      WHERE id_alerte = ?
+      WHERE id_alerte = ? AND id_organisation = ?
     `
-    ).run(statut, traiteePar, noteTraitement, id);
+    ).run(statut, traiteePar, noteTraitement, id, idOrganisation);
 
-    return this.findById(id)!;
+    return this.findById(id, idOrganisation)!;
   }
 }

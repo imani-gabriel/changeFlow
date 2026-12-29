@@ -164,7 +164,7 @@ export class TransactionService {
             403
           );
         }
-        kycClient = ClientModel.findById(requestedClientId);
+        kycClient = ClientModel.findById(requestedClientId, idOrganisation);
         if (!kycClient) {
           throw new AppError('Client sélectionné introuvable dans le répertoire KYC.', 404);
         }
@@ -254,7 +254,9 @@ export class TransactionService {
       const montantCibleFormatted = formatAmount2(montantCibleNet);
 
       // Vérification de la session et du solde physique si le module Trésorerie & Caisse est activé
-      const openSession = modules.caisse_tresorerie ? TreasuryModel.findOpenSession() : undefined;
+      const openSession = modules.caisse_tresorerie
+        ? TreasuryModel.findOpenSession(idOrganisation)
+        : undefined;
       if (modules.caisse_tresorerie && !openSession) {
         throw new AppError(
           'Caisse fermée : ouvrez la session de caisse du jour dans « Caisse & Trésorerie » avant d’encaisser.',
@@ -316,7 +318,8 @@ export class TransactionService {
           if (plafondJour.gt(0)) {
             const todayUserTxs = TransactionModel.findTodayByUser(
               currentUser.id_utilisateur,
-              currentUser.nom_complet
+              currentUser.nom_complet,
+              idOrganisation
             );
             let cumulJour = usdEquiv;
             for (const prev of todayUserTxs) {
@@ -383,6 +386,7 @@ export class TransactionService {
 
       if (tauxApplique !== tauxStandard || Number(fraisFormatted) > 0) {
         AuditModel.log({
+          id_organisation: idOrganisation,
           id_utilisateur: currentUser?.id_utilisateur ?? null,
           nom_utilisateur: caissier,
           action: 'TAUX_NEGOCIE_APPLIQUE',
@@ -395,7 +399,7 @@ export class TransactionService {
       }
 
       if (modules.alertes_conformite_aml) {
-        ComplianceService.evaluateTransaction(created, kycClient);
+        ComplianceService.evaluateTransaction(created, kycClient, idOrganisation);
       }
 
       if (modules.caisse_tresorerie && openSession) {
@@ -478,7 +482,7 @@ export class TransactionService {
 
       const modules = ModuleService.getConfig();
       if (modules.caisse_tresorerie) {
-        const openSession = TreasuryModel.findOpenSession();
+        const openSession = TreasuryModel.findOpenSession(idOrganisation);
         if (!openSession) {
           throw new AppError(
             'Ouvrez la session de caisse du jour pour enregistrer les mouvements d’extourne en trésorerie.',
@@ -535,6 +539,7 @@ export class TransactionService {
       );
 
       AuditModel.log({
+        id_organisation: idOrganisation,
         id_utilisateur: actor.id_utilisateur,
         nom_utilisateur: actor.nom_complet,
         action: 'TRANSACTION_ANNULEE',

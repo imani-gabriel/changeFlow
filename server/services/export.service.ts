@@ -23,8 +23,11 @@ function toUsdFactor(deviseId: number, codeDevise: string): Decimal {
 }
 
 function csvCell(value: unknown): string {
-  const s = String(value ?? '').replace(/"/g, '""');
-  return `"${s}"`;
+  const raw = String(value ?? '');
+  const isPlainNumber = /^-?\d+(\.\d+)?$/.test(raw.trim());
+  const neutralized = !isPlainNumber && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  const escaped = neutralized.replace(/"/g, '""');
+  return `"${escaped}"`;
 }
 
 export class RegulatoryExportService {
@@ -49,8 +52,13 @@ export class RegulatoryExportService {
       'Exports Réglementaires BCC & DGI'
     );
 
+    const idOrganisation = actor?.id_organisation ?? 1;
     const { debut, fin } = this.normalizeDateRange(dateDebutInput, dateFinInput);
-    const txs = TransactionModel.findAll({ dateDebut: debut, dateFin: fin });
+    const txs = TransactionModel.findAll({
+      idOrganisation,
+      dateDebut: debut,
+      dateFin: fin,
+    });
     const validees = txs.filter((t) => t.statut === 'VALIDEE');
     const annulees = txs.filter((t) => t.statut === 'ANNULEE');
 
@@ -106,13 +114,14 @@ export class RegulatoryExportService {
       }
     }
 
-    const alerts = ComplianceModel.list({ statut: 'TOUTES', limit: 300 }).filter((a) => {
+    const alerts = ComplianceModel.list({ statut: 'TOUTES', limit: 300 }, idOrganisation).filter((a) => {
       const d = a.created_at.slice(0, 10);
       return d >= debut && d <= fin;
     });
 
     if (logAction) {
       AuditModel.log({
+        id_organisation: idOrganisation,
         id_utilisateur: actor?.id_utilisateur ?? null,
         nom_utilisateur: actor?.nom_complet ?? 'Direction',
         action: logAction,
@@ -155,8 +164,13 @@ export class RegulatoryExportService {
       'Exports Réglementaires BCC & DGI'
     );
 
+    const idOrganisation = actor?.id_organisation ?? 1;
     const { debut, fin } = this.normalizeDateRange(dateDebutInput, dateFinInput);
-    const txs = TransactionModel.findAll({ dateDebut: debut, dateFin: fin });
+    const txs = TransactionModel.findAll({
+      idOrganisation,
+      dateDebut: debut,
+      dateFin: fin,
+    });
 
     const headers = [
       'Reference',
@@ -200,6 +214,7 @@ export class RegulatoryExportService {
     ];
 
     AuditModel.log({
+      id_organisation: idOrganisation,
       id_utilisateur: actor?.id_utilisateur ?? null,
       nom_utilisateur: actor?.nom_complet ?? 'Direction',
       action: 'EXPORT_BCC_CSV',

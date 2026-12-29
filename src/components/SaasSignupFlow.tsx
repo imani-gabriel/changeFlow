@@ -11,6 +11,7 @@ import type {
 } from '../types/exchange';
 
 interface SaasSignupFlowProps {
+  whatsappOtpEnabled?: boolean;
   onClose: () => void;
   onAuthenticated: (user: ShopUser, organisation?: TenantContextSummary | null) => void;
 }
@@ -53,7 +54,11 @@ const PLANS: Array<{
   },
 ];
 
-export function SaasSignupFlow({ onClose, onAuthenticated }: SaasSignupFlowProps) {
+export function SaasSignupFlow({
+  whatsappOtpEnabled = false,
+  onClose,
+  onAuthenticated,
+}: SaasSignupFlowProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [catalog, setCatalog] = useState<SaasPricingCatalog | null>(null);
   const [displayCurrency, setDisplayCurrency] = useState<BillingCurrencyRdc>('USD');
@@ -69,6 +74,7 @@ export function SaasSignupFlow({ onClose, onAuthenticated }: SaasSignupFlowProps
   const [otpSent, setOtpSent] = useState(false);
   const [otpPreviewCode, setOtpPreviewCode] = useState<string | null>(null);
   const [otpDeliveryMode, setOtpDeliveryMode] = useState<'PREVIEW' | 'PROVIDER'>('PREVIEW');
+  const [otpReason, setOtpReason] = useState<string | null>(null);
   const [otpCode, setOtpCode] = useState('');
 
   const [nomAgence, setNomAgence] = useState('');
@@ -156,6 +162,7 @@ export function SaasSignupFlow({ onClose, onAuthenticated }: SaasSignupFlowProps
       });
       setOtpSent(true);
       setOtpDeliveryMode(res.delivery_mode);
+      setOtpReason(res.reason ?? null);
       setOtpPreviewCode(res.preview_code ?? null);
     } catch (err) {
       setError((err as Error).message);
@@ -445,6 +452,7 @@ export function SaasSignupFlow({ onClose, onAuthenticated }: SaasSignupFlowProps
                     setCanal('email');
                     setOtpSent(false);
                     setOtpPreviewCode(null);
+                    setOtpReason(null);
                   }}
                   className={`p-3 rounded-xl border flex items-center gap-2.5 text-left cursor-pointer ${
                     canal === 'email'
@@ -454,32 +462,54 @@ export function SaasSignupFlow({ onClose, onAuthenticated }: SaasSignupFlowProps
                 >
                   <Mail className="w-4 h-4 text-[#1EA8E7] shrink-0" />
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-slate-900 dark:text-white">Email</p>
+                    <p className="text-xs font-bold text-slate-900 dark:text-white">
+                      Email · Gratuit
+                    </p>
                     <p className="text-[11px] text-slate-500 truncate">{email}</p>
                   </div>
                 </button>
                 <button
                   type="button"
+                  disabled={!whatsappOtpEnabled}
                   onClick={() => {
+                    if (!whatsappOtpEnabled) return;
                     setCanal('whatsapp');
                     setOtpSent(false);
                     setOtpPreviewCode(null);
+                    setOtpReason(null);
                   }}
-                  className={`p-3 rounded-xl border flex items-center gap-2.5 text-left cursor-pointer ${
-                    canal === 'whatsapp'
-                      ? 'border-[#1EA8E7] bg-[#1EA8E7]/5 dark:bg-[#1EA8E7]/10'
-                      : 'border-slate-200 dark:border-slate-700'
+                  className={`p-3 rounded-xl border flex items-center gap-2.5 text-left ${
+                    !whatsappOtpEnabled
+                      ? 'border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 opacity-75 cursor-not-allowed'
+                      : canal === 'whatsapp'
+                      ? 'border-[#1EA8E7] bg-[#1EA8E7]/5 dark:bg-[#1EA8E7]/10 cursor-pointer'
+                      : 'border-slate-200 dark:border-slate-700 cursor-pointer'
                   }`}
+                  title={
+                    whatsappOtpEnabled
+                      ? 'Recevoir le code OTP par WhatsApp officiel'
+                      : 'Réservé pour une activation ultérieure (API Meta payante dès le 1er OTP)'
+                  }
                 >
-                  <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <MessageSquare className="w-4 h-4 text-emerald-600/70 shrink-0" />
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-slate-900 dark:text-white">WhatsApp</p>
+                    <p className="text-xs font-bold text-slate-900 dark:text-white">
+                      WhatsApp · {whatsappOtpEnabled ? 'Actif' : 'Réservé'}
+                    </p>
                     <p className="text-[11px] text-slate-500 truncate font-mono-tabular">
-                      {telephone}
+                      {whatsappOtpEnabled ? telephone : 'Option payante plus tard'}
                     </p>
                   </div>
                 </button>
               </div>
+
+              {!whatsappOtpEnabled && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Par sécurité et pour démarrer à 0 USD, le code OTP est envoyé par{' '}
+                  <strong>e-mail</strong>. WhatsApp reste disponible gratuitement dans l’application
+                  pour les reçus et le suivi client.
+                </p>
+              )}
 
               <button
                 type="button"
@@ -494,10 +524,29 @@ export function SaasSignupFlow({ onClose, onAuthenticated }: SaasSignupFlowProps
                   : `Envoyer le code par ${canal === 'email' ? 'Email' : 'WhatsApp'}`}
               </button>
 
+              {otpSent && otpDeliveryMode === 'PROVIDER' && (
+                <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200">
+                  <p className="font-semibold">
+                    Code envoyé à {destinataire}
+                  </p>
+                  <p className="mt-0.5">
+                    Vérifiez votre boîte de réception (et vos courriers indésirables). Le code expire
+                    dans 10 minutes.
+                  </p>
+                </div>
+              )}
+
               {otpSent && otpDeliveryMode === 'PREVIEW' && otpPreviewCode && (
                 <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200">
                   <p className="font-semibold">
-                    Mode prévisualisation OTP (aucun fournisseur email/WhatsApp branché)
+                    Mode prévisualisation OTP
+                    {otpReason === 'OPTION2_RESERVE'
+                      ? ' — Option 2 en réserve'
+                      : otpReason === 'OPTION2_INDISPONIBLE'
+                      ? ' — Service e-mail momentanément désactivé'
+                      : otpReason === 'QUOTA_REACHED'
+                      ? ' — Quota gratuit atteint (100%)'
+                      : ' (en attente de RESEND_API_KEY / EMAIL_FROM)'}
                   </p>
                   <p className="mt-1">
                     Code généré et haché côté serveur :{' '}

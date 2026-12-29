@@ -21,17 +21,23 @@ import {
   requireAuth,
   requirePermission,
 } from '../middleware/auth.middleware.ts';
+import {
+  authLoginLimiter,
+  otpCompleteLimiter,
+  otpRequestLimiter,
+  superAdminLoginLimiter,
+} from '../middleware/rateLimit.middleware.ts';
 
 const router = Router();
 
 // Authentification & Clé QR de première connexion (routes publiques)
 router.get('/auth/status', AuthController.status);
-router.post('/auth/admin-login', AuthController.adminLogin);
-router.post('/auth/owner-login', AuthController.ownerLogin);
-router.post('/auth/signup/request-otp', AuthController.requestSignupOtp);
-router.post('/auth/signup/complete', AuthController.completeSaasSignup);
-router.post('/auth/qr-login', AuthController.qrLogin);
-router.post('/auth/user-login', AuthController.userLogin);
+router.post('/auth/admin-login', authLoginLimiter, AuthController.adminLogin);
+router.post('/auth/owner-login', authLoginLimiter, AuthController.ownerLogin);
+router.post('/auth/signup/request-otp', otpRequestLimiter, AuthController.requestSignupOtp);
+router.post('/auth/signup/complete', otpCompleteLimiter, AuthController.completeSaasSignup);
+router.post('/auth/qr-login', authLoginLimiter, AuthController.qrLogin);
+router.post('/auth/user-login', authLoginLimiter, AuthController.userLogin);
 router.post('/auth/logout', AuthController.logout);
 
 // Vitrine commerciale publique du shop (RCCM, ID.NAT, coordonnées & taux indicatifs)
@@ -45,7 +51,7 @@ router.get('/plans/public', SuperAdminController.publicPlans);
 
 // Phase 4 : Console Éditeur SaaS (strictement isolée de l'authentification des shops)
 router.get('/admin/status', SuperAdminController.status);
-router.post('/admin/login', SuperAdminController.login);
+router.post('/admin/login', superAdminLoginLimiter, SuperAdminController.login);
 router.post('/admin/logout', SuperAdminController.logout);
 router.get('/admin/overview', requireSuperAdmin, SuperAdminController.overview);
 router.get('/admin/analytics', requireSuperAdmin, SuperAdminController.analytics);
@@ -64,6 +70,8 @@ router.get(
   requireSuperAdmin,
   SuperAdminController.downloadBackup
 );
+router.get('/admin/email-quota', requireSuperAdmin, SuperAdminController.getEmailQuota);
+router.put('/admin/email-quota', requireSuperAdmin, SuperAdminController.updateEmailQuota);
 
 // Toutes les routes métier ci-dessous exigent une session valide
 router.use(requireAuth);
@@ -114,7 +122,11 @@ router.post(
 
 // Transactions de Change & Extourne
 router.get('/transactions', requirePermission('JOURNAL_VOIR'), TransactionController.list);
-router.get('/transactions/:id/pdf', TransactionController.getPdf);
+router.get(
+  '/transactions/:id/pdf',
+  requireAnyPermission(['JOURNAL_VOIR', 'CAISSE_OPERER']),
+  TransactionController.getPdf
+);
 router.get('/transactions/:id', requirePermission('JOURNAL_VOIR'), TransactionController.getById);
 router.post(
   '/transactions',

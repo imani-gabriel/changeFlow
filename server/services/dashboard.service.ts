@@ -5,14 +5,14 @@ import { TransactionModel } from '../models/transaction.model.ts';
 import type { DashboardSummary, FluxJourSerie, VolumeDeviseJour } from '../../src/types/exchange.ts';
 
 export class DashboardService {
-  static getSummary(): DashboardSummary {
+  static getSummary(idOrganisation = 1): DashboardSummary {
     const devises = DeviseModel.findAll(true);
-    const todayTxs = TransactionModel.findTodayTransactions();
-    const latest5 = TransactionModel.findAll({ limit: 5, onlyValid: true });
+    const todayTxs = TransactionModel.findTodayTransactions(idOrganisation);
+    const latest5 = TransactionModel.findAll({ idOrganisation, limit: 5, onlyValid: true });
     const tauxActifs = TauxModel.findAllActivePairs();
-    const last7DaysTxs = TransactionModel.findLastDaysTransactions(7);
+    const last7DaysTxs = TransactionModel.findLastDaysTransactions(7, idOrganisation);
     const todayDate = TransactionModel.getSqlTodayDate();
-    const totalGlobal = TransactionModel.countValid();
+    const totalGlobal = TransactionModel.countValid(idOrganisation);
 
     // Agrégation décimale exacte des volumes du jour par devise
     const volumeMap = new Map<

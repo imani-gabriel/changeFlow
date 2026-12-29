@@ -6,6 +6,7 @@ import { ModuleModel } from '../models/module.model.ts';
 import { OrganisationModel, SAAS_PLAN_QUOTAS } from '../models/organisation.model.ts';
 import { PlanModel } from '../models/plan.model.ts';
 import { UserModel } from '../models/user.model.ts';
+import { EmailService } from './email.service.ts';
 import { ModuleService } from './module.service.ts';
 import { OrganisationService } from './organisation.service.ts';
 import { ROLE_DEFAULT_PERMISSIONS } from './user.service.ts';
@@ -16,6 +17,7 @@ import type {
   ShopUser,
   SubscriptionPlan,
   TenantContextSummary,
+  UserRole,
 } from '../../src/types/exchange.ts';
 import { AppError } from '../utils/errors.ts';
 
@@ -106,15 +108,63 @@ export class AuthService {
       using_env_pin: Boolean(envPin),
       pin_operateur_actif: modules.pin_operateur,
       mode_deploiement: OrganisationService.getDeploymentMode(),
+      whatsapp_otp_actif: EmailService.isWhatsAppOtpEnabled(),
       authenticated: Boolean(user),
       user,
       organisation,
     };
   }
 
+  static getMaxSessionsForRole(role: UserRole): number {
+    // Gérant / propriétaire : jusqu'à 3 terminaux (bureau + téléphone + tablette).
+    // Caissiers, superviseurs, auditeurs : 1 seul terminal actif à la fois.
+    return role === 'ADMIN' ? 3 : 1;
+  }
+
   static resolveSessionUser(bearerToken?: string | null): ShopUser | undefined {
     if (!bearerToken) return undefined;
     return UserModel.findSessionUser(sha256Hex(bearerToken));
+  }
+
+  static resolveSessionRevocationReason(bearerToken?: string | null): string | null {
+    if (!bearerToken) return null;
+    return UserModel.findSessionRevocationReason(sha256Hex(bearerToken));
+  }
+
+  private static issueSessionWithLimit(user: ShopUser, contextLabel: string): string {
+    const maxSessions = this.getMaxSessionsForRole(user.role);
+    const rawToken = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = formatSqlDateOffsetHours(12);
+
+    const replacedCount = db.transaction(() => {
+      const replaced = UserModel.enforceUserSessionLimit(user.id_utilisateur, maxSessions);
+      UserModel.createSession(sha256Hex(rawToken), user.id_utilisateur, expiresAt);
+      return replaced;
+    })();
+
+    if (replacedCount > 0) {
+      AuditModel.log({
+        id_organisation: user.id_organisation ?? 1,
+        id_utilisateur: user.id_utilisateur,
+        nom_utilisateur: user.nom_complet,
+        action: 'SESSION_REMPLACEE_AUTRE_TERMINAL',
+        cible_type: 'UTILISATEUR',
+        cible_id: user.identifiant,
+        details: `${replacedCount} session(s) précédente(s) fermée(s) suite à une connexion (${contextLabel}) — limite ${maxSessions} terminal(aux) pour le rôle ${user.role}`,
+      });
+
+      const org = OrganisationModel.findById(user.id_organisation ?? 1);
+      if (org?.email_proprietaire) {
+        void EmailService.sendSecurityAlert({
+          to: org.email_proprietaire,
+          title: `Nouvelle connexion détectée (${user.nom_complet})`,
+          details: `${replacedCount} session(s) précédente(s) du compte ${user.identifiant} (${user.role}) a été fermée suite à une nouvelle connexion (${contextLabel}).`,
+          id_organisation: org.id_organisation,
+        }).catch(() => {});
+      }
+    }
+
+    return rawToken;
   }
 
   static adminLoginOrClaim(rawPin: string): { token: string; user: ShopUser } {
@@ -152,11 +202,10 @@ export class AuthService {
     }
 
     UserModel.touchLastLogin(admin.id_utilisateur);
-    const rawToken = crypto.randomBytes(32).toString('base64url');
-    const expiresAt = formatSqlDateOffsetHours(12);
-    UserModel.createSession(sha256Hex(rawToken), admin.id_utilisateur, expiresAt);
+    const rawToken = this.issueSessionWithLimit(admin, 'PIN Gérant');
 
     AuditModel.log({
+      id_organisation: admin.id_organisation ?? 1,
       id_utilisateur: admin.id_utilisateur,
       nom_utilisateur: admin.nom_complet,
       action: 'CONNEXION_ADMIN',
@@ -198,11 +247,10 @@ export class AuthService {
 
     // Activation atomique : valide la 1ère connexion et invalide la clé QR à usage unique
     const updatedUser = UserModel.completeQrLogin(user.id_utilisateur)!;
-    const rawToken = crypto.randomBytes(32).toString('base64url');
-    const expiresAt = formatSqlDateOffsetHours(12);
-    UserModel.createSession(sha256Hex(rawToken), updatedUser.id_utilisateur, expiresAt);
+    const rawToken = this.issueSessionWithLimit(updatedUser, `Clé QR ${updatedUser.guichet}`);
 
     AuditModel.log({
+      id_organisation: updatedUser.id_organisation ?? 1,
       id_utilisateur: updatedUser.id_utilisateur,
       nom_utilisateur: updatedUser.nom_complet,
       action: 'CONNEXION_QR',
@@ -248,11 +296,10 @@ export class AuthService {
     }
 
     UserModel.touchLastLogin(found.user.id_utilisateur);
-    const rawToken = crypto.randomBytes(32).toString('base64url');
-    const expiresAt = formatSqlDateOffsetHours(12);
-    UserModel.createSession(sha256Hex(rawToken), found.user.id_utilisateur, expiresAt);
+    const rawToken = this.issueSessionWithLimit(found.user, `PIN ${found.user.guichet}`);
 
     AuditModel.log({
+      id_organisation: found.user.id_organisation ?? 1,
       id_utilisateur: found.user.id_utilisateur,
       nom_utilisateur: found.user.nom_complet,
       action: 'CONNEXION_PIN_OPERATEUR',
@@ -282,6 +329,7 @@ export class AuthService {
     }
 
     AuditModel.log({
+      id_organisation: actor.id_organisation ?? 1,
       id_utilisateur: actor.id_utilisateur,
       nom_utilisateur: actor.nom_complet,
       action: 'PIN_CONFIGURE',
@@ -327,11 +375,10 @@ export class AuthService {
     }
 
     UserModel.touchLastLogin(admin.id_utilisateur);
-    const rawToken = crypto.randomBytes(32).toString('base64url');
-    const expiresAt = formatSqlDateOffsetHours(12);
-    UserModel.createSession(sha256Hex(rawToken), admin.id_utilisateur, expiresAt);
+    const rawToken = this.issueSessionWithLimit(admin, `Email ${email}`);
 
     AuditModel.log({
+      id_organisation: found.organisation.id_organisation,
       id_utilisateur: admin.id_utilisateur,
       nom_utilisateur: admin.nom_complet,
       action: 'CONNEXION_PROPRIETAIRE',
@@ -347,17 +394,19 @@ export class AuthService {
     };
   }
 
-  static requestSignupOtp(input: {
+  static async requestSignupOtp(input: {
     canal?: string;
     destinataire?: string;
     email?: string;
-  }): {
+  }): Promise<{
     canal: 'email' | 'whatsapp';
     destinataire: string;
     expires_at: string;
     delivery_mode: 'PREVIEW' | 'PROVIDER';
+    reason?: string;
+    quota_alert_level?: string;
     preview_code?: string;
-  } {
+  }> {
     if (OrganisationService.getDeploymentMode() === 'MONO_SHOP') {
       throw new AppError(
         "L'inscription SaaS publique est désactivée sur cette installation dédiée (MONO_SHOP).",
@@ -366,6 +415,13 @@ export class AuthService {
     }
 
     const canal: 'email' | 'whatsapp' = input.canal === 'whatsapp' ? 'whatsapp' : 'email';
+    if (canal === 'whatsapp' && !EmailService.isWhatsAppOtpEnabled()) {
+      throw new AppError(
+        "L'OTP WhatsApp officiel est réservé pour une activation ultérieure (API Meta payante dès le 1er message). Utilisez l'e-mail pour recevoir votre code OTP gratuitement.",
+        400
+      );
+    }
+
     const email = normalizeEmail(input.email || (canal === 'email' ? input.destinataire : ''));
     const destinataire = String(input.destinataire || email || '').trim();
 
@@ -396,13 +452,33 @@ export class AuthService {
       expires_at: expiresAt,
     });
 
+    if (canal === 'email') {
+      const mailResult = await EmailService.sendOtpEmail({
+        to: destinataire,
+        code,
+        expiresMinutes: 10,
+      });
+
+      const allowPreviewCode = !mailResult.sent && process.env.NODE_ENV !== 'production';
+      return {
+        canal,
+        destinataire,
+        expires_at: expiresAt,
+        delivery_mode: mailResult.delivery_mode,
+        reason: mailResult.reason,
+        quota_alert_level: mailResult.quota_alert_level,
+        ...(allowPreviewCode ? { preview_code: code } : {}),
+      };
+    }
+
     const hasExternalProvider = Boolean((process.env.OTP_PROVIDER || '').trim());
+    const allowPreviewCode = !hasExternalProvider && process.env.NODE_ENV !== 'production';
     return {
       canal,
       destinataire,
       expires_at: expiresAt,
       delivery_mode: hasExternalProvider ? 'PROVIDER' : 'PREVIEW',
-      ...(hasExternalProvider ? {} : { preview_code: code }),
+      ...(allowPreviewCode ? { preview_code: code } : {}),
     };
   }
 
@@ -552,6 +628,7 @@ export class AuthService {
       UserModel.createSession(sha256Hex(rawToken), ownerUser.id_utilisateur, expiresAt);
 
       AuditModel.log({
+        id_organisation: org.id_organisation,
         id_utilisateur: ownerUser.id_utilisateur,
         nom_utilisateur: ownerUser.nom_complet,
         action: 'INSCRIPTION_SAAS',

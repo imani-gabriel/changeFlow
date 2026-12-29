@@ -28,6 +28,7 @@ import { ImplementationChecklistSim } from './ImplementationChecklistSim';
 import type { BrandThemeId } from '../utils/brandTheme';
 import { LogoStudioSim } from './LogoStudioSim';
 import { MvpLandingShowcaseSim } from './MvpLandingShowcaseSim';
+import { MessagingSimulation } from './MessagingSimulation';
 
 interface OnboardingSimulationProps {
   onExit: () => void;
@@ -37,6 +38,7 @@ interface OnboardingSimulationProps {
 
 type OpticTab =
   | 'vitrine-mvp'
+  | 'messagerie'
   | 'logos'
   | 'todolist'
   | 'optique-a'
@@ -689,6 +691,17 @@ export function OnboardingSimulation({
           </button>
           <button
             type="button"
+            onClick={() => setTab('messagerie')}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tab === 'messagerie'
+                ? 'bg-white dark:bg-[#1E222A] brand-text shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            WhatsApp & Email
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('logos')}
             className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               tab === 'logos'
@@ -785,6 +798,9 @@ export function OnboardingSimulation({
       <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         {/* ================= VITRINE MVP ================= */}
         {tab === 'vitrine-mvp' && <MvpLandingShowcaseSim />}
+
+        {/* ================= MESSAGERIE WHATSAPP & EMAIL ================= */}
+        {tab === 'messagerie' && <MessagingSimulation />}
 
         {/* ================= THÈMES & APERÇUS ================= */}
         {tab === 'logos' && (

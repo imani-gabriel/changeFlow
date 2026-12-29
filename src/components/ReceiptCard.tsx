@@ -1,9 +1,10 @@
-import { ExternalLink, FileDown, Printer, X } from 'lucide-react';
+import { ExternalLink, FileDown, MessageCircle, Printer, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ApiService } from '../services/api';
 import type { ShopProfile, TransactionRecord } from '../types/exchange';
 import { formatDateTimeFr, formatMoney } from '../utils/format';
 import { downloadReceiptPdf, getReceiptPdfFilename } from '../utils/receiptPdf';
+import { buildReceiptWhatsAppUrl } from '../utils/whatsapp';
 
 interface ReceiptCardProps {
   transaction: TransactionRecord;
@@ -206,6 +207,17 @@ export function ReceiptCard({
             <Printer className="w-4 h-4" />
             Imprimer
           </button>
+
+          <a
+            href={buildReceiptWhatsAppUrl(transaction, shopProfile)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/40 transition-colors whitespace-nowrap shrink-0"
+            title="Ouvrir WhatsApp avec le résumé du reçu pré-rempli (gratuit, envoi assisté)"
+          >
+            <MessageCircle className="w-4 h-4" />
+            WhatsApp
+          </a>
 
           {onNewOperation && (
             <button

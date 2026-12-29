@@ -166,6 +166,7 @@ export class ModuleService {
       ).run(updated.vitrine_publique ? 1 : 0);
 
       AuditModel.log({
+        id_organisation: actor?.id_organisation ?? 1,
         id_utilisateur: actor?.id_utilisateur ?? null,
         nom_utilisateur: actor?.nom_complet ?? 'Système',
         action: 'MODULES_MODIFIES',

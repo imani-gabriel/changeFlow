@@ -10,6 +10,7 @@ import {
   FileText,
   Lock,
   LogOut,
+  Mail,
   RefreshCw,
   Save,
   ShieldCheck,
@@ -17,13 +18,14 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { SuperAdminApiService } from '../services/api';
+import { onAdminSessionReplaced, SuperAdminApiService } from '../services/api';
 import type {
   AdminOrganisationSummary,
   AdminOverviewKpis,
   AdminUsageAnalytics,
   AuditAdminEntry,
   BillingCurrencyRdc,
+  EmailQuotaStatus,
   PaiementAbonnementRecord,
   SaasPricingCatalog,
   SubscriptionPlan,
@@ -31,12 +33,13 @@ import type {
   SuperAdminStatus,
 } from '../types/exchange';
 import { SuperAdminAnalytics } from './SuperAdminAnalytics';
+import { SuperAdminEmailQuotaPanel } from './SuperAdminEmailQuotaPanel';
 
 interface SuperAdminConsoleProps {
   onExit: () => void;
 }
 
-type AdminTab = 'overview' | 'analytics' | 'subscribers' | 'payments' | 'pricing' | 'audit';
+type AdminTab = 'overview' | 'analytics' | 'subscribers' | 'payments' | 'pricing' | 'emails' | 'audit';
 
 function formatUsd(val: string | number): string {
   const n = Number(val || 0);
@@ -77,6 +80,7 @@ export function SuperAdminConsole({ onExit }: SuperAdminConsoleProps) {
     Array<{ filename: string; size_bytes: number; created_at: string }>
   >([]);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [emailQuota, setEmailQuota] = useState<EmailQuotaStatus | null>(null);
 
   // Search / filter for subscribers
   const [orgSearch, setOrgSearch] = useState('');
@@ -175,7 +179,7 @@ export function SuperAdminConsole({ onExit }: SuperAdminConsoleProps) {
     setLoading(true);
     setError(null);
     try {
-      const [ov, an, orgRows, payRows, cat, auditRows, bakRes] = await Promise.all([
+      const [ov, an, orgRows, payRows, cat, auditRows, bakRes, quotaRes] = await Promise.all([
         SuperAdminApiService.getOverview(),
         SuperAdminApiService.getAnalytics(days),
         SuperAdminApiService.listOrganisations(),
@@ -183,6 +187,7 @@ export function SuperAdminConsole({ onExit }: SuperAdminConsoleProps) {
         SuperAdminApiService.getPlans(),
         SuperAdminApiService.listAudit(100),
         SuperAdminApiService.listBackups().catch(() => null),
+        SuperAdminApiService.getEmailQuota().catch(() => null),
       ]);
       setOverview(ov);
       setAnalytics(an);
@@ -191,6 +196,7 @@ export function SuperAdminConsole({ onExit }: SuperAdminConsoleProps) {
       syncPricingDrafts(cat);
       setAudits(auditRows);
       if (bakRes) setBackups(bakRes.files);
+      if (quotaRes) setEmailQuota(quotaRes);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -241,6 +247,10 @@ export function SuperAdminConsole({ onExit }: SuperAdminConsoleProps) {
   };
 
   useEffect(() => {
+    onAdminSessionReplaced((message) => {
+      setAdminStatus((prev) => ({ ...prev, authenticated: false, admin: null }));
+      setAuthError(message);
+    });
     SuperAdminApiService.getStatus()
       .then((st) => {
         setAdminStatus(st);
@@ -250,6 +260,9 @@ export function SuperAdminConsole({ onExit }: SuperAdminConsoleProps) {
       })
       .catch(() => {})
       .finally(() => setStatusLoading(false));
+    return () => {
+      onAdminSessionReplaced(null);
+    };
   }, []);
 
   const handleLogin = async (e: FormEvent) => {
@@ -484,6 +497,7 @@ export function SuperAdminConsole({ onExit }: SuperAdminConsoleProps) {
       count: overview?.paiements_en_attente ?? 0,
     },
     { id: 'pricing', label: 'Tarifs & Devises (USD / CDF)', icon: Coins },
+    { id: 'emails', label: 'Emails & Quotas', icon: Mail },
     { id: 'audit', label: 'Audit Éditeur', icon: FileText },
   ];
 
@@ -1103,6 +1117,16 @@ export function SuperAdminConsole({ onExit }: SuperAdminConsoleProps) {
               })}
             </div>
           </div>
+        )}
+
+        {/* TAB : Emails & Quotas (Option 2 Hybride 0 USD) */}
+        {activeTab === 'emails' && (
+          <SuperAdminEmailQuotaPanel
+            quota={emailQuota}
+            onUpdated={(next) => setEmailQuota(next)}
+            onFeedback={(msg) => setFeedback(msg)}
+            onError={(msg) => setError(msg)}
+          />
         )}
 
         {/* TAB 5 : Audit Éditeur & Sauvegardes Automatiques */}

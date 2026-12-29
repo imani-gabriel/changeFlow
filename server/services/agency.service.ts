@@ -73,6 +73,7 @@ export class AgencyService {
     });
 
     AuditModel.log({
+      id_organisation: idOrganisation,
       id_utilisateur: actor?.id_utilisateur ?? null,
       nom_utilisateur: actor?.nom_complet ?? 'Système',
       action: 'AGENCE_CREEE',
@@ -139,6 +140,7 @@ export class AgencyService {
     );
 
     AuditModel.log({
+      id_organisation: idOrganisation,
       id_utilisateur: actor?.id_utilisateur ?? null,
       nom_utilisateur: actor?.nom_complet ?? 'Système',
       action: 'AGENCE_MODIFIEE',
@@ -215,6 +217,7 @@ export class AgencyService {
     });
 
     AuditModel.log({
+      id_organisation: idOrganisation,
       id_utilisateur: actor?.id_utilisateur ?? null,
       nom_utilisateur: actor?.nom_complet ?? 'Système',
       action: 'TRANSFERT_INTER_AGENCE_ENVOYE',
@@ -259,6 +262,7 @@ export class AgencyService {
       );
 
       AuditModel.log({
+        id_organisation: idOrganisation,
         id_utilisateur: actor?.id_utilisateur ?? null,
         nom_utilisateur: actor?.nom_complet ?? 'Système',
         action: statut === 'RECU' ? 'TRANSFERT_INTER_AGENCE_RECU' : 'TRANSFERT_INTER_AGENCE_ANNULE',

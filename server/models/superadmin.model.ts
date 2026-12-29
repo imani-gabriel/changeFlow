@@ -107,12 +107,71 @@ export class SuperAdminModel {
         FROM SESSION_SUPER_ADMIN s
         JOIN COMPTE_SUPER_ADMIN a ON a.id_super_admin = s.id_super_admin
         WHERE s.token_hash = ?
+          AND s.revoked_reason IS NULL
           AND a.actif = 1
           AND s.expires_at > datetime('now', 'localtime')
       `
       )
       .get(tokenHash) as RawSuperAdminRow | undefined;
     return row ? mapAdmin(row) : undefined;
+  }
+
+  static findSessionRevocationReason(tokenHash: string): string | null {
+    const row = db
+      .prepare(
+        `
+        SELECT revoked_reason
+        FROM SESSION_SUPER_ADMIN
+        WHERE token_hash = ?
+          AND revoked_reason IS NOT NULL
+          AND (revoked_at IS NULL OR revoked_at > datetime('now', 'localtime', '-24 hours'))
+      `
+      )
+      .get(tokenHash) as { revoked_reason: string } | undefined;
+    return row?.revoked_reason ?? null;
+  }
+
+  static enforceAdminSessionLimit(idSuperAdmin: number, maxActiveSessions: number): number {
+    db.prepare(
+      `
+      DELETE FROM SESSION_SUPER_ADMIN
+      WHERE id_super_admin = ?
+        AND (
+          expires_at <= datetime('now', 'localtime')
+          OR (revoked_reason IS NOT NULL AND revoked_at <= datetime('now', 'localtime', '-24 hours'))
+        )
+    `
+    ).run(idSuperAdmin);
+
+    const keepExisting = Math.max(0, maxActiveSessions - 1);
+    const activeRows = db
+      .prepare(
+        `
+        SELECT token_hash
+        FROM SESSION_SUPER_ADMIN
+        WHERE id_super_admin = ?
+          AND revoked_reason IS NULL
+          AND expires_at > datetime('now', 'localtime')
+        ORDER BY created_at DESC, rowid DESC
+      `
+      )
+      .all(idSuperAdmin) as Array<{ token_hash: string }>;
+
+    const toRevoke = activeRows.slice(keepExisting);
+    if (toRevoke.length === 0) return 0;
+
+    const stmt = db.prepare(
+      `
+      UPDATE SESSION_SUPER_ADMIN
+      SET revoked_reason = 'SESSION_REPLACED',
+          revoked_at = datetime('now', 'localtime')
+      WHERE token_hash = ?
+    `
+    );
+    for (const row of toRevoke) {
+      stmt.run(row.token_hash);
+    }
+    return toRevoke.length;
   }
 
   static deleteSession(tokenHash: string): void {

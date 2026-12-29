@@ -11,6 +11,7 @@ import { SaasSignupFlow } from './SaasSignupFlow';
 interface AuthGateProps {
   authStatus: AuthStatus;
   brandTheme: BrandThemeId;
+  sessionNotice?: string | null;
   onChangeBrandTheme: (theme: BrandThemeId) => void;
   onAuthenticated: (user: ShopUser, organisation?: TenantContextSummary | null) => void;
   onOpenPublicShowcase?: () => void;
@@ -21,6 +22,7 @@ interface AuthGateProps {
 export function AuthGate({
   authStatus,
   brandTheme,
+  sessionNotice,
   onChangeBrandTheme,
   onAuthenticated,
   onOpenPublicShowcase,
@@ -87,6 +89,7 @@ export function AuthGate({
   if (signupOpen && isSaasMode) {
     return (
       <SaasSignupFlow
+        whatsappOtpEnabled={Boolean(authStatus.whatsapp_otp_actif)}
         onClose={() => setSignupOpen(false)}
         onAuthenticated={(user, org) => {
           setSignupOpen(false);
@@ -185,6 +188,14 @@ export function AuthGate({
         </div>
 
         <div className="p-6">
+          {sessionNotice && (
+            <div
+              role="alert"
+              className="mb-4 rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-200"
+            >
+              {sessionNotice}
+            </div>
+          )}
           {mode === 'pin' && authStatus.pin_operateur_actif ? (
             <form onSubmit={handleUserPinSubmit} className="space-y-4">
               <div>

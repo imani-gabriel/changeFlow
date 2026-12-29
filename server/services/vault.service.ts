@@ -32,13 +32,14 @@ function inferSens(type: TypeMouvementCoffre, requested?: string): 'ENTREE' | 'S
 }
 
 export class VaultService {
-  static getOverview(): VaultOverview {
+  static getOverview(idOrganisation = 1): VaultOverview {
     ModuleService.assertModuleEnabled('coffre_reserve', 'Coffre-Fort & Réserves de Devises');
-    return VaultModel.getOverview(120);
+    return VaultModel.getOverview(120, idOrganisation);
   }
 
   static addMovement(input: Record<string, unknown>, actor?: ShopUser): CoffreMouvementRecord {
     ModuleService.assertModuleEnabled('coffre_reserve', 'Coffre-Fort & Réserves de Devises');
+    const orgId = actor?.id_organisation ?? 1;
 
     const deviseId = Number(input.id_devise);
     const devise = DeviseModel.findById(deviseId);
@@ -63,7 +64,7 @@ export class VaultService {
 
     const sens = inferSens(type, typeof input.sens === 'string' ? input.sens : undefined);
     if (sens === 'SORTIE') {
-      const currentBalance = VaultModel.getSoldeDevise(deviseId);
+      const currentBalance = VaultModel.getSoldeDevise(deviseId, orgId);
       if (currentBalance.lt(amount)) {
         throw new AppError(
           `Réserve coffre insuffisante en ${devise.code_devise}. Disponible : ${currentBalance.toFixed(
@@ -82,12 +83,13 @@ export class VaultService {
     let idAgence: number | null = null;
     if (input.id_agence !== undefined && input.id_agence !== null && input.id_agence !== '') {
       const parsedId = Number(input.id_agence);
-      if (Number.isInteger(parsedId) && AgencyModel.findById(parsedId)) {
+      if (Number.isInteger(parsedId) && AgencyModel.findById(parsedId, orgId)) {
         idAgence = parsedId;
       }
     }
 
     const created = VaultModel.addMovement({
+      id_organisation: orgId,
       id_agence: idAgence,
       id_devise: deviseId,
       type_mouvement: type,
@@ -99,6 +101,7 @@ export class VaultService {
     });
 
     AuditModel.log({
+      id_organisation: orgId,
       id_utilisateur: actor?.id_utilisateur ?? null,
       nom_utilisateur: actor?.nom_complet ?? 'Système',
       action: 'COFFRE_MOUVEMENT',
@@ -116,6 +119,7 @@ export class VaultService {
     actor?: ShopUser
   ): VaultOverview {
     ModuleService.assertModuleEnabled('coffre_reserve', 'Coffre-Fort & Réserves de Devises');
+    const orgId = actor?.id_organisation ?? 1;
     const devise = DeviseModel.findById(idDevise);
     if (!devise) {
       throw new AppError('Devise introuvable.', 404);
@@ -134,9 +138,10 @@ export class VaultService {
       throw new AppError('Les seuils doivent être positifs ou nuls.', 400);
     }
 
-    VaultModel.upsertThreshold(idDevise, seuilBas.toFixed(2), reserveCible.toFixed(2));
+    VaultModel.upsertThreshold(idDevise, seuilBas.toFixed(2), reserveCible.toFixed(2), orgId);
 
     AuditModel.log({
+      id_organisation: orgId,
       id_utilisateur: actor?.id_utilisateur ?? null,
       nom_utilisateur: actor?.nom_complet ?? 'Système',
       action: 'COFFRE_SEUIL_MODIFIE',
@@ -145,6 +150,6 @@ export class VaultService {
       details: `Seuil alerte bas: ${seuilBas.toFixed(2)} · Réserve cible: ${reserveCible.toFixed(2)}`,
     });
 
-    return VaultModel.getOverview(120);
+    return VaultModel.getOverview(120, orgId);
   }
 }

@@ -12,6 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        useCredentials: true,
         includeAssets: [
           'icon.svg',
           'favicon-32x32.png',
@@ -101,6 +102,22 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
+      // HMR/WebSocket is disabled in this runtime, so vite-plugin-pwa's dev HMR script
+      // is a no-op and can trigger SyntaxErrors against stale cached virtual modules.
+      // Service Worker registration is handled directly via virtual:pwa-register in src/main.tsx.
+      {
+        name: 'strip-dead-pwa-dev-hmr-script',
+        apply: 'serve',
+        transformIndexHtml: {
+          order: 'post',
+          handler(html: string): string {
+            return html.replace(
+              /<script id="vite-plugin-pwa:register-dev-sw"[^>]*>[\s\S]*?<\/script>/g,
+              ''
+            );
+          },
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import db from '../config/database.ts';
 import type {
   AuditAdminEntry,
@@ -256,7 +257,12 @@ export class OrganisationModel {
       )
       .get(dest) as { id_otp: number; code_hash: string; expires_at: string } | undefined;
 
-    if (!row || row.code_hash !== codeHash) {
+    if (!row) {
+      return false;
+    }
+    const expected = Buffer.from(row.code_hash, 'utf8');
+    const actual = Buffer.from(codeHash, 'utf8');
+    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
       return false;
     }
 

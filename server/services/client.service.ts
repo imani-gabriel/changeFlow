@@ -23,18 +23,28 @@ const VALID_PIECES: PieceIdentiteType[] = [
 ];
 
 export class ClientService {
-  static list(filters?: { search?: string; onlyActive?: boolean }): ClientKycRecord[] {
+  static list(
+    filters?: { search?: string; onlyActive?: boolean },
+    idOrganisation = 1
+  ): ClientKycRecord[] {
     ModuleService.assertModuleEnabled('repertoire_clients_kyc', 'Répertoire Clients & KYC');
-    return ClientModel.findAll(filters);
+    return ClientModel.findAll(filters, idOrganisation);
   }
 
-  static getById(id: number): { client: ClientKycRecord; transactions: TransactionRecord[] } {
+  static getById(
+    id: number,
+    idOrganisation = 1
+  ): { client: ClientKycRecord; transactions: TransactionRecord[] } {
     ModuleService.assertModuleEnabled('repertoire_clients_kyc', 'Répertoire Clients & KYC');
-    const client = ClientModel.findById(id);
+    const client = ClientModel.findById(id, idOrganisation);
     if (!client) {
       throw new AppError('Client introuvable.', 404);
     }
-    const transactions = TransactionModel.findAll({ search: client.nom_complet, limit: 30 }).filter(
+    const transactions = TransactionModel.findAll({
+      idOrganisation,
+      search: client.nom_complet,
+      limit: 30,
+    }).filter(
       (tx) => tx.id_client === client.id_client || tx.nom_client.toLowerCase() === client.nom_complet.toLowerCase()
     );
     return { client, transactions };
@@ -71,8 +81,10 @@ export class ClientService {
       input.type_piece && VALID_PIECES.includes(input.type_piece) ? input.type_piece : '';
     const bonusNum = Math.min(Math.max(Number(input.bonus_taux_pct ?? 0) || 0, 0), 5);
 
+    const orgId = actor.id_organisation ?? 1;
     const created = db.transaction(() => {
       const client = ClientModel.create({
+        id_organisation: orgId,
         nom_complet: nom,
         type_client: typeClient,
         telephone: (input.telephone ?? '').trim(),
@@ -88,6 +100,7 @@ export class ClientService {
       });
 
       AuditModel.log({
+        id_organisation: orgId,
         id_utilisateur: actor.id_utilisateur,
         nom_utilisateur: actor.nom_complet,
         action: 'CLIENT_KYC_CREE',
@@ -123,7 +136,8 @@ export class ClientService {
     actor: ShopUser
   ): ClientKycRecord {
     ModuleService.assertModuleEnabled('repertoire_clients_kyc', 'Répertoire Clients & KYC');
-    const existing = ClientModel.findById(id);
+    const orgId = actor.id_organisation ?? 1;
+    const existing = ClientModel.findById(id, orgId);
     if (!existing) {
       throw new AppError('Client introuvable.', 404);
     }
@@ -147,25 +161,30 @@ export class ClientService {
         : Number(existing.bonus_taux_pct);
 
     return db.transaction(() => {
-      const updated = ClientModel.update(id, {
-        nom_complet: nom,
-        type_client: typeClient,
-        telephone: input.telephone !== undefined ? input.telephone.trim() : existing.telephone,
-        email: input.email !== undefined ? input.email.trim() : existing.email,
-        adresse: input.adresse !== undefined ? input.adresse.trim() : existing.adresse,
-        type_piece: typePiece,
-        numero_piece: input.numero_piece !== undefined ? input.numero_piece.trim() : existing.numero_piece,
-        date_expiration_piece:
-          input.date_expiration_piece !== undefined
-            ? input.date_expiration_piece.trim()
-            : existing.date_expiration_piece,
-        statut_vip: input.statut_vip !== undefined ? Boolean(input.statut_vip) : existing.statut_vip,
-        bonus_taux_pct: bonusNum.toFixed(2),
-        notes: input.notes !== undefined ? input.notes.trim() : existing.notes,
-        actif: input.actif !== undefined ? Boolean(input.actif) : existing.actif,
-      });
+      const updated = ClientModel.update(
+        id,
+        {
+          nom_complet: nom,
+          type_client: typeClient,
+          telephone: input.telephone !== undefined ? input.telephone.trim() : existing.telephone,
+          email: input.email !== undefined ? input.email.trim() : existing.email,
+          adresse: input.adresse !== undefined ? input.adresse.trim() : existing.adresse,
+          type_piece: typePiece,
+          numero_piece: input.numero_piece !== undefined ? input.numero_piece.trim() : existing.numero_piece,
+          date_expiration_piece:
+            input.date_expiration_piece !== undefined
+              ? input.date_expiration_piece.trim()
+              : existing.date_expiration_piece,
+          statut_vip: input.statut_vip !== undefined ? Boolean(input.statut_vip) : existing.statut_vip,
+          bonus_taux_pct: bonusNum.toFixed(2),
+          notes: input.notes !== undefined ? input.notes.trim() : existing.notes,
+          actif: input.actif !== undefined ? Boolean(input.actif) : existing.actif,
+        },
+        orgId
+      );
 
       AuditModel.log({
+        id_organisation: orgId,
         id_utilisateur: actor.id_utilisateur,
         nom_utilisateur: actor.nom_complet,
         action: 'CLIENT_KYC_MODIFIE',

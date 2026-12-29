@@ -44,9 +44,12 @@ function mapClient(row: RawClientRow): ClientKycRecord {
 }
 
 export class ClientModel {
-  static findAll(filters?: { search?: string; onlyActive?: boolean }): ClientKycRecord[] {
-    const conditions: string[] = [];
-    const params: unknown[] = [];
+  static findAll(
+    filters?: { search?: string; onlyActive?: boolean },
+    idOrganisation = 1
+  ): ClientKycRecord[] {
+    const conditions: string[] = ['c.id_organisation = ?'];
+    const params: unknown[] = [idOrganisation];
 
     if (filters?.onlyActive) {
       conditions.push('c.actif = 1');
@@ -59,7 +62,7 @@ export class ClientModel {
       params.push(q, q, q);
     }
 
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
     const rows = db
       .prepare(
         `
@@ -67,12 +70,12 @@ export class ClientModel {
                (
                  SELECT COUNT(*)
                  FROM "TRANSACTION" t
-                 WHERE t.id_client = c.id_client AND COALESCE(t.statut, 'VALIDEE') = 'VALIDEE'
+                 WHERE t.id_client = c.id_client AND t.id_organisation = c.id_organisation AND COALESCE(t.statut, 'VALIDEE') = 'VALIDEE'
                ) AS nb_operations,
                (
                  SELECT MAX(t.date_transaction)
                  FROM "TRANSACTION" t
-                 WHERE t.id_client = c.id_client AND COALESCE(t.statut, 'VALIDEE') = 'VALIDEE'
+                 WHERE t.id_client = c.id_client AND t.id_organisation = c.id_organisation AND COALESCE(t.statut, 'VALIDEE') = 'VALIDEE'
                ) AS derniere_operation_at
         FROM CLIENT_KYC c
         ${whereClause}
@@ -84,7 +87,12 @@ export class ClientModel {
     return rows.map(mapClient);
   }
 
-  static findById(id: number): ClientKycRecord | undefined {
+  static findById(id: number, idOrganisation?: number): ClientKycRecord | undefined {
+    const where =
+      idOrganisation !== undefined
+        ? 'WHERE c.id_client = ? AND c.id_organisation = ?'
+        : 'WHERE c.id_client = ?';
+    const params = idOrganisation !== undefined ? [id, idOrganisation] : [id];
     const row = db
       .prepare(
         `
@@ -92,23 +100,24 @@ export class ClientModel {
                (
                  SELECT COUNT(*)
                  FROM "TRANSACTION" t
-                 WHERE t.id_client = c.id_client AND COALESCE(t.statut, 'VALIDEE') = 'VALIDEE'
+                 WHERE t.id_client = c.id_client AND t.id_organisation = c.id_organisation AND COALESCE(t.statut, 'VALIDEE') = 'VALIDEE'
                ) AS nb_operations,
                (
                  SELECT MAX(t.date_transaction)
                  FROM "TRANSACTION" t
-                 WHERE t.id_client = c.id_client AND COALESCE(t.statut, 'VALIDEE') = 'VALIDEE'
+                 WHERE t.id_client = c.id_client AND t.id_organisation = c.id_organisation AND COALESCE(t.statut, 'VALIDEE') = 'VALIDEE'
                ) AS derniere_operation_at
         FROM CLIENT_KYC c
-        WHERE c.id_client = ?
+        ${where}
       `
       )
-      .get(id) as RawClientRow | undefined;
+      .get(...params) as RawClientRow | undefined;
 
     return row ? mapClient(row) : undefined;
   }
 
   static create(data: {
+    id_organisation?: number;
     nom_complet: string;
     type_client: ClientTypeRdc;
     telephone: string;
@@ -122,17 +131,19 @@ export class ClientModel {
     notes: string;
     actif: boolean;
   }): ClientKycRecord {
+    const orgId = data.id_organisation ?? 1;
     const info = db
       .prepare(
         `
         INSERT INTO CLIENT_KYC (
-          nom_complet, type_client, telephone, email, adresse,
+          id_organisation, nom_complet, type_client, telephone, email, adresse,
           type_piece, numero_piece, date_expiration_piece,
           statut_vip, bonus_taux_pct, notes, actif
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
       )
       .run(
+        orgId,
         data.nom_complet,
         data.type_client,
         data.telephone,
@@ -147,7 +158,7 @@ export class ClientModel {
         data.actif ? 1 : 0
       );
 
-    return this.findById(Number(info.lastInsertRowid))!;
+    return this.findById(Number(info.lastInsertRowid), orgId)!;
   }
 
   static update(
@@ -165,7 +176,8 @@ export class ClientModel {
       bonus_taux_pct: string;
       notes: string;
       actif: boolean;
-    }
+    },
+    idOrganisation = 1
   ): ClientKycRecord {
     db.prepare(
       `
@@ -183,7 +195,7 @@ export class ClientModel {
           notes = ?,
           actif = ?,
           updated_at = datetime('now', 'localtime')
-      WHERE id_client = ?
+      WHERE id_client = ? AND id_organisation = ?
     `
     ).run(
       data.nom_complet,
@@ -198,9 +210,10 @@ export class ClientModel {
       data.bonus_taux_pct,
       data.notes,
       data.actif ? 1 : 0,
-      id
+      id,
+      idOrganisation
     );
 
-    return this.findById(id)!;
+    return this.findById(id, idOrganisation)!;
   }
 }

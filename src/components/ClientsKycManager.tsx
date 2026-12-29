@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Edit3,
   Eye,
+  MessageCircle,
   Plus,
   Search,
   ShieldCheck,
@@ -19,6 +20,7 @@ import type {
   TransactionRecord,
 } from '../types/exchange';
 import { formatDateTimeFr, formatMoney } from '../utils/format';
+import { buildClientWhatsAppUrl, normalizeWhatsAppDigits } from '../utils/whatsapp';
 
 const PIECE_LABELS: Record<PieceIdentiteType, string> = {
   '': 'Aucune pièce enregistrée',
@@ -655,6 +657,20 @@ export function ClientsKycManager() {
                 <p className="font-mono-tabular font-semibold text-slate-900 dark:text-white mt-0.5">
                   {detailTarget.client.telephone || '—'}
                 </p>
+                {normalizeWhatsAppDigits(detailTarget.client.telephone) && (
+                  <a
+                    href={buildClientWhatsAppUrl(
+                      detailTarget.client.nom_complet,
+                      detailTarget.client.telephone
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 mt-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    Envoyer un message WhatsApp
+                  </a>
+                )}
               </div>
               <div>
                 <p className="text-slate-500">Opérations enregistrées</p>

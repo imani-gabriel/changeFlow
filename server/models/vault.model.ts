@@ -35,7 +35,7 @@ interface RawMouvementRow {
 }
 
 export class VaultModel {
-  static getOverview(limit = 100): VaultOverview {
+  static getOverview(limit = 100, idOrganisation = 1): VaultOverview {
     const soldeRows = db
       .prepare(
         `
@@ -49,14 +49,16 @@ export class VaultModel {
           s.seuil_alerte_bas,
           s.reserve_cible
         FROM DEVISE d
-        LEFT JOIN COFFRE_MOUVEMENT cm ON cm.id_devise = d.id_devise
-        LEFT JOIN SEUIL_RESERVE_DEVISE s ON s.id_devise = d.id_devise
+        LEFT JOIN COFFRE_MOUVEMENT cm
+          ON cm.id_devise = d.id_devise AND cm.id_organisation = ?
+        LEFT JOIN SEUIL_RESERVE_DEVISE s
+          ON s.id_devise = d.id_devise AND s.id_organisation = ?
         WHERE d.actif = 1
         GROUP BY d.id_devise
         ORDER BY d.code_devise ASC
       `
       )
-      .all() as RawSoldeRow[];
+      .all(idOrganisation, idOrganisation) as RawSoldeRow[];
 
     const soldes: CoffreSoldeDevise[] = soldeRows.map((r) => {
       const entrees = new Decimal(r.total_entrees || 0);
@@ -99,11 +101,12 @@ export class VaultModel {
         FROM COFFRE_MOUVEMENT cm
         INNER JOIN DEVISE d ON d.id_devise = cm.id_devise
         LEFT JOIN AGENCE a ON a.id_agence = cm.id_agence
+        WHERE cm.id_organisation = ?
         ORDER BY cm.id_mouvement_coffre DESC
         LIMIT ?
       `
       )
-      .all(limit) as RawMouvementRow[];
+      .all(idOrganisation, limit) as RawMouvementRow[];
 
     const mouvements: CoffreMouvementRecord[] = mvtRows.map((m) => ({
       id_mouvement_coffre: m.id_mouvement_coffre,
@@ -124,7 +127,7 @@ export class VaultModel {
     return { soldes, mouvements };
   }
 
-  static getSoldeDevise(idDevise: number): Decimal {
+  static getSoldeDevise(idDevise: number, idOrganisation = 1): Decimal {
     const row = db
       .prepare(
         `
@@ -132,14 +135,15 @@ export class VaultModel {
           COALESCE(SUM(CASE WHEN sens = 'ENTREE' THEN montant ELSE 0 END), 0) AS entrees,
           COALESCE(SUM(CASE WHEN sens = 'SORTIE' THEN montant ELSE 0 END), 0) AS sorties
         FROM COFFRE_MOUVEMENT
-        WHERE id_devise = ?
+        WHERE id_devise = ? AND id_organisation = ?
       `
       )
-      .get(idDevise) as { entrees: number; sorties: number };
+      .get(idDevise, idOrganisation) as { entrees: number; sorties: number };
     return new Decimal(row.entrees || 0).minus(new Decimal(row.sorties || 0));
   }
 
   static addMovement(data: {
+    id_organisation?: number;
     id_agence: number | null;
     id_devise: number;
     type_mouvement: TypeMouvementCoffre;
@@ -149,15 +153,17 @@ export class VaultModel {
     reference_piece: string;
     operateur: string;
   }): CoffreMouvementRecord {
+    const orgId = data.id_organisation ?? 1;
     const res = db
       .prepare(
         `
         INSERT INTO COFFRE_MOUVEMENT (
-          id_agence, id_devise, type_mouvement, sens, montant, motif, reference_piece, operateur
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          id_organisation, id_agence, id_devise, type_mouvement, sens, montant, motif, reference_piece, operateur
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
       )
       .run(
+        orgId,
         data.id_agence,
         data.id_devise,
         data.type_mouvement,
@@ -175,10 +181,10 @@ export class VaultModel {
         FROM COFFRE_MOUVEMENT cm
         INNER JOIN DEVISE d ON d.id_devise = cm.id_devise
         LEFT JOIN AGENCE a ON a.id_agence = cm.id_agence
-        WHERE cm.id_mouvement_coffre = ?
+        WHERE cm.id_mouvement_coffre = ? AND cm.id_organisation = ?
       `
       )
-      .get(Number(res.lastInsertRowid)) as RawMouvementRow;
+      .get(Number(res.lastInsertRowid), orgId) as RawMouvementRow;
 
     return {
       id_mouvement_coffre: row.id_mouvement_coffre,
@@ -197,16 +203,22 @@ export class VaultModel {
     };
   }
 
-  static upsertThreshold(idDevise: number, seuilBas: string, reserveCible: string): void {
+  static upsertThreshold(
+    idDevise: number,
+    seuilBas: string,
+    reserveCible: string,
+    idOrganisation = 1
+  ): void {
     db.prepare(
       `
-      INSERT INTO SEUIL_RESERVE_DEVISE (id_devise, seuil_alerte_bas, reserve_cible, updated_at)
-      VALUES (?, ?, ?, datetime('now', 'localtime'))
+      INSERT INTO SEUIL_RESERVE_DEVISE (id_organisation, id_devise, seuil_alerte_bas, reserve_cible, updated_at)
+      VALUES (?, ?, ?, ?, datetime('now', 'localtime'))
       ON CONFLICT(id_devise) DO UPDATE SET
         seuil_alerte_bas = excluded.seuil_alerte_bas,
         reserve_cible = excluded.reserve_cible,
         updated_at = datetime('now', 'localtime')
+      WHERE SEUIL_RESERVE_DEVISE.id_organisation = excluded.id_organisation
     `
-    ).run(idDevise, seuilBas, reserveCible);
+    ).run(idOrganisation, idDevise, seuilBas, reserveCible);
   }
 }

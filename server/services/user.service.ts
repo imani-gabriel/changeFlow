@@ -377,6 +377,7 @@ export class UserService {
     const updated = UserModel.clearPinHash(id)!;
 
     AuditModel.log({
+      id_organisation: idOrganisation,
       id_utilisateur: actor?.id_utilisateur ?? null,
       nom_utilisateur: actor?.nom_complet ?? 'Direction',
       action: 'PIN_REINITIALISE',

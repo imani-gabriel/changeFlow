@@ -30,6 +30,17 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
 
   const user = AuthService.resolveSessionUser(token);
   if (!user) {
+    const reason = AuthService.resolveSessionRevocationReason(token);
+    if (reason === 'SESSION_REPLACED') {
+      next(
+        new AppError(
+          'Votre compte a été ouvert sur un autre appareil. Cette session a été fermée.',
+          401,
+          'SESSION_REPLACED'
+        )
+      );
+      return;
+    }
     next(new AppError('Session expirée ou invalide. Veuillez vous reconnecter.', 401));
     return;
   }

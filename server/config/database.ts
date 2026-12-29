@@ -753,6 +753,44 @@ function migratePhase4PricingCatalog(): void {
   }
 }
 
+function migrateSessionLimitsSchema(): void {
+  ensureColumn('SESSION_UTILISATEUR', 'revoked_reason', 'TEXT');
+  ensureColumn('SESSION_UTILISATEUR', 'revoked_at', 'TEXT');
+  ensureColumn('SESSION_SUPER_ADMIN', 'revoked_reason', 'TEXT');
+  ensureColumn('SESSION_SUPER_ADMIN', 'revoked_at', 'TEXT');
+}
+
+function migrateEmailQuotaSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS EMAIL_LOG (
+      id_email_log    INTEGER PRIMARY KEY AUTOINCREMENT,
+      type_email      TEXT NOT NULL CHECK (type_email IN ('OTP', 'SECURITE', 'SYSTEME', 'AUTRE')),
+      priorite        TEXT NOT NULL DEFAULT 'STANDARD' CHECK (priorite IN ('CRITIQUE', 'STANDARD')),
+      destinataire    TEXT NOT NULL,
+      sujet           TEXT NOT NULL DEFAULT '',
+      id_organisation INTEGER,
+      statut          TEXT NOT NULL CHECK (statut IN ('ENVOYE', 'PREVISUALISATION', 'RESERVE_QUOTA', 'ECHEC')),
+      fournisseur     TEXT NOT NULL DEFAULT 'RESEND',
+      erreur          TEXT NOT NULL DEFAULT '',
+      created_at      TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_email_log_created_at
+      ON EMAIL_LOG (created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_email_log_statut_date
+      ON EMAIL_LOG (statut, created_at DESC);
+  `);
+
+  if (tableExists('SAAS_CONFIG')) {
+    const ins = db.prepare('INSERT OR IGNORE INTO SAAS_CONFIG (cle, valeur) VALUES (?, ?)');
+    ins.run('email_quota_mensuel', '3000');
+    ins.run('email_quota_journalier', '100');
+    ins.run('email_seuil_alerte_pct', '75');
+    ins.run('email_seuil_reserve_otp_pct', '90');
+    ins.run('email_mode_option2', 'ACTIF');
+    ins.run('whatsapp_otp_actif', '0');
+  }
+}
+
 export function initializeDatabase(): void {
   migrateLegacyTablesIfNeeded();
 
@@ -774,6 +812,8 @@ export function initializeDatabase(): void {
   ensureLot3Seeded();
   migratePhase1MultiTenantSchema();
   migratePhase4PricingCatalog();
+  migrateSessionLimitsSchema();
+  migrateEmailQuotaSchema();
 }
 
 export default db;

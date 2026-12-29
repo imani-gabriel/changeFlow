@@ -60,6 +60,11 @@ export class SuperAdminService {
     return SuperAdminModel.findSessionAdmin(sha256Hex(bearerToken));
   }
 
+  static resolveSessionRevocationReason(bearerToken?: string | null): string | null {
+    if (!bearerToken) return null;
+    return SuperAdminModel.findSessionRevocationReason(sha256Hex(bearerToken));
+  }
+
   static login(input: {
     passcode?: string;
     email?: string;
@@ -87,7 +92,24 @@ export class SuperAdminService {
     SuperAdminModel.touchLastLogin(admin.id_super_admin);
     const rawToken = crypto.randomBytes(32).toString('base64url');
     const expiresAt = formatSqlDateOffsetHours(8);
-    SuperAdminModel.createSession(sha256Hex(rawToken), admin.id_super_admin, expiresAt);
+
+    // Console éditeur : 1 seule session active à la fois
+    const replacedCount = db.transaction(() => {
+      const replaced = SuperAdminModel.enforceAdminSessionLimit(admin.id_super_admin, 1);
+      SuperAdminModel.createSession(sha256Hex(rawToken), admin.id_super_admin, expiresAt);
+      return replaced;
+    })();
+
+    if (replacedCount > 0) {
+      OrganisationModel.logAdminAudit({
+        id_super_admin: admin.id_super_admin,
+        nom_admin: admin.nom_complet,
+        action: 'SESSION_SUPER_ADMIN_REMPLACEE',
+        cible_type: 'SESSION',
+        cible_id: admin.email,
+        details: `${replacedCount} session(s) éditeur précédente(s) fermée(s) suite à une nouvelle connexion`,
+      });
+    }
 
     OrganisationModel.logAdminAudit({
       id_super_admin: admin.id_super_admin,

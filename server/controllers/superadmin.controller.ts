@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { extractBearerToken } from '../middleware/auth.middleware.ts';
 import { OrganisationModel } from '../models/organisation.model.ts';
 import { BackupService } from '../services/backup.service.ts';
+import { EmailService } from '../services/email.service.ts';
 import { SuperAdminService } from '../services/superadmin.service.ts';
 import type { SuperAdminUser } from '../../src/types/exchange.ts';
 import { AppError } from '../utils/errors.ts';
@@ -24,6 +25,17 @@ export function requireSuperAdmin(req: Request, _res: Response, next: NextFuncti
   }
   const admin = SuperAdminService.resolveSessionAdmin(token);
   if (!admin) {
+    const reason = SuperAdminService.resolveSessionRevocationReason(token);
+    if (reason === 'SESSION_REPLACED') {
+      next(
+        new AppError(
+          'La console éditeur a été ouverte sur un autre appareil. Cette session a été fermée.',
+          401,
+          'SESSION_REPLACED'
+        )
+      );
+      return;
+    }
     next(new AppError('Session Super-Admin expirée ou invalide.', 401));
     return;
   }
@@ -219,6 +231,32 @@ export class SuperAdminController {
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.setHeader('Content-Length', String(buffer.length));
       res.send(buffer);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static getEmailQuota(_req: Request, res: Response, next: NextFunction): void {
+    try {
+      res.json({ success: true, data: EmailService.getQuotaStatus() });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static updateEmailQuota(req: Request, res: Response, next: NextFunction): void {
+    try {
+      const admin = req.superAdmin!;
+      const updated = EmailService.updateSettings(req.body ?? {});
+      OrganisationModel.logAdminAudit({
+        id_super_admin: admin.id_super_admin,
+        nom_admin: admin.nom_complet,
+        action: 'CONFIG_QUOTA_EMAIL',
+        cible_type: 'SAAS_CONFIG',
+        cible_id: 'EMAIL_OPTION2',
+        details: `Mode=${updated.mode_option2}, Quota=${updated.quota_mensuel}/mois (${updated.quota_journalier}/jour), Seuil=${updated.seuil_alerte_pct}%, RéserveOTP=${updated.seuil_reserve_otp_pct}%, WhatsAppOTP=${updated.whatsapp_otp_actif ? 'ACTIF' : 'RESERVE'}`,
+      });
+      res.json({ success: true, data: updated });
     } catch (error) {
       next(error);
     }

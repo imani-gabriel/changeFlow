@@ -48,7 +48,7 @@ import { TransactionJournal } from './components/TransactionJournal';
 import { TreasuryManager } from './components/TreasuryManager';
 import { TvRateBoard } from './components/TvRateBoard';
 import { UserOverviewManager } from './components/UserOverviewManager';
-import { ApiService } from './services/api';
+import { ApiService, onSessionReplaced } from './services/api';
 import {
   applyBrandTheme,
   BRAND_THEMES,
@@ -236,6 +236,7 @@ export default function App() {
   });
   const [currentUser, setCurrentUser] = useState<ShopUser | null>(null);
   const [organisation, setOrganisation] = useState<TenantContextSummary | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [modules, setModules] = useState<ShopModulesConfig>(DEFAULT_MODULES);
 
   const [activeView, setActiveView] = useState<ViewId>('dashboard');
@@ -294,6 +295,17 @@ export default function App() {
       });
     return () => {
       mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    onSessionReplaced((message) => {
+      setCurrentUser(null);
+      setOrganisation(null);
+      setSessionNotice(message);
+    });
+    return () => {
+      onSessionReplaced(null);
     };
   }, []);
 
@@ -367,6 +379,7 @@ export default function App() {
   };
 
   const handleAuthenticated = (user: ShopUser, orgCtx?: TenantContextSummary | null) => {
+    setSessionNotice(null);
     setCurrentUser(user);
     if (orgCtx !== undefined) {
       setOrganisation(orgCtx);
@@ -391,6 +404,7 @@ export default function App() {
 
   const handleLogout = async () => {
     await ApiService.logout();
+    setSessionNotice(null);
     setCurrentUser(null);
     setOrganisation(null);
     const status = await ApiService.getAuthStatus().catch(() => null);
@@ -473,6 +487,7 @@ export default function App() {
         <AuthGate
           authStatus={authStatus}
           brandTheme={brandTheme}
+          sessionNotice={sessionNotice}
           onChangeBrandTheme={setBrandTheme}
           onAuthenticated={handleAuthenticated}
           onOpenPublicShowcase={() => setPublicVitrineOpen(true)}

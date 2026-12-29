@@ -16,16 +16,45 @@ async function bootstrap() {
   const PORT = Number(process.env.PORT) || 3000;
   const isProduction = process.env.NODE_ENV === 'production';
 
-  app.use(express.json());
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // En-têtes HTTP de sécurité (sans X-Frame-Options pour préserver l'aperçu iframe)
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), payment=(), camera=(self)');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    if (isProduction) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '1mb' }));
 
   // Routes API RESTful
   app.use('/api', apiRoutes);
 
-  // Gestionnaire d'erreurs API structuré
-  app.use('/api', (err: Error, _req: Request, res: Response, _next: NextFunction) => {
-    const status = err instanceof AppError ? err.statusCode : 500;
-    const message = err.message || 'Erreur interne du serveur';
-    res.status(status).json({ error: message });
+  // Gestionnaire d'erreurs API structuré (sans exposer les détails internes sur erreur 500)
+  app.use('/api', (err: Error & { status?: number; type?: string }, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof AppError) {
+      res.status(err.statusCode).json({
+        error: err.message,
+        ...(err.code ? { code: err.code } : {}),
+      });
+      return;
+    }
+    if (err.type === 'entity.parse.failed' || err.status === 400) {
+      res.status(400).json({ error: 'Requête JSON invalide.' });
+      return;
+    }
+    if (err.type === 'entity.too.large' || err.status === 413) {
+      res.status(413).json({ error: 'Charge utile trop volumineuse (max 1 Mo).' });
+      return;
+    }
+    console.error('[API Error]', err);
+    res.status(500).json({ error: 'Erreur interne du serveur.' });
   });
 
   if (!isProduction) {
@@ -109,6 +138,13 @@ export function injectQuery(url, queryToInject) {
 const BaseHTMLElement = typeof HTMLElement !== 'undefined' ? HTMLElement : class {};
 export class ErrorOverlay extends BaseHTMLElement {}
 `);
+    });
+
+    app.get('/@vite-plugin-pwa/pwa-entry-point-loaded', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res
+        .type('application/javascript; charset=utf-8')
+        .send('export default function registerDevSW() {}\n');
     });
 
     app.use(vite.middlewares);

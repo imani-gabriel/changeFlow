@@ -336,6 +336,7 @@ export class UserModel {
         FROM SESSION_UTILISATEUR s
         JOIN UTILISATEUR u ON u.id_utilisateur = s.id_utilisateur
         WHERE s.token_hash = ?
+          AND s.revoked_reason IS NULL
           AND s.expires_at > datetime('now', 'localtime')
           AND u.actif = 1
       `
@@ -343,6 +344,65 @@ export class UserModel {
       .get(tokenHash) as RawUserRow | undefined;
 
     return row ? mapUser(row) : undefined;
+  }
+
+  static findSessionRevocationReason(tokenHash: string): string | null {
+    const row = db
+      .prepare(
+        `
+        SELECT revoked_reason
+        FROM SESSION_UTILISATEUR
+        WHERE token_hash = ?
+          AND revoked_reason IS NOT NULL
+          AND (revoked_at IS NULL OR revoked_at > datetime('now', 'localtime', '-24 hours'))
+      `
+      )
+      .get(tokenHash) as { revoked_reason: string } | undefined;
+    return row?.revoked_reason ?? null;
+  }
+
+  static enforceUserSessionLimit(idUtilisateur: number, maxActiveSessions: number): number {
+    // Nettoie les sessions expirées ou révoquées depuis plus de 24h
+    db.prepare(
+      `
+      DELETE FROM SESSION_UTILISATEUR
+      WHERE id_utilisateur = ?
+        AND (
+          expires_at <= datetime('now', 'localtime')
+          OR (revoked_reason IS NOT NULL AND revoked_at <= datetime('now', 'localtime', '-24 hours'))
+        )
+    `
+    ).run(idUtilisateur);
+
+    const keepExisting = Math.max(0, maxActiveSessions - 1);
+    const activeRows = db
+      .prepare(
+        `
+        SELECT token_hash
+        FROM SESSION_UTILISATEUR
+        WHERE id_utilisateur = ?
+          AND revoked_reason IS NULL
+          AND expires_at > datetime('now', 'localtime')
+        ORDER BY created_at DESC, rowid DESC
+      `
+      )
+      .all(idUtilisateur) as Array<{ token_hash: string }>;
+
+    const toRevoke = activeRows.slice(keepExisting);
+    if (toRevoke.length === 0) return 0;
+
+    const stmt = db.prepare(
+      `
+      UPDATE SESSION_UTILISATEUR
+      SET revoked_reason = 'SESSION_REPLACED',
+          revoked_at = datetime('now', 'localtime')
+      WHERE token_hash = ?
+    `
+    );
+    for (const row of toRevoke) {
+      stmt.run(row.token_hash);
+    }
+    return toRevoke.length;
   }
 
   static deleteSession(tokenHash: string): void {

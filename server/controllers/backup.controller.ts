@@ -2,9 +2,9 @@ import type { NextFunction, Request, Response } from 'express';
 import { BackupService } from '../services/backup.service.ts';
 
 export class BackupController {
-  static info(_req: Request, res: Response, next: NextFunction): void {
+  static info(req: Request, res: Response, next: NextFunction): void {
     try {
-      const data = BackupService.getInfo();
+      const data = BackupService.getInfo(req.organisationId ?? req.currentUser?.id_organisation ?? 1);
       res.json({ data });
     } catch (error) {
       next(error);

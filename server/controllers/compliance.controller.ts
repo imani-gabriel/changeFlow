@@ -6,7 +6,8 @@ export class ComplianceController {
     try {
       const statut = typeof req.query.statut === 'string' ? req.query.statut : undefined;
       const limit = req.query.limit ? Number(req.query.limit) : 120;
-      const data = ComplianceService.listAlerts({ statut, limit });
+      const orgId = req.organisationId ?? req.currentUser?.id_organisation ?? 1;
+      const data = ComplianceService.listAlerts({ statut, limit }, orgId);
       res.json({ data });
     } catch (error) {
       next(error);

@@ -31,11 +31,13 @@ export class ShopController {
 
   static async getPublicQr(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const host = req.get('x-forwarded-host') || req.get('host') || 'localhost:3000';
+      const rawHost = (req.get('x-forwarded-host') || req.get('host') || 'localhost:3000')
+        .split(',')[0]
+        .trim();
+      const safeHost = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(rawHost) ? rawHost : 'localhost:3000';
       const proto = req.get('x-forwarded-proto') || req.protocol || 'http';
       const cleanProto = proto.split(',')[0].trim() === 'https' ? 'https' : 'http';
-      const cleanHost = host.split(',')[0].trim();
-      const publicUrl = `${cleanProto}://${cleanHost}/?vitrine=1`;
+      const publicUrl = `${cleanProto}://${safeHost}/?vitrine=1`;
       const data = await ShopService.generatePublicQr(publicUrl);
       res.json({ data });
     } catch (error) {

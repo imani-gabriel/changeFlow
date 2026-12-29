@@ -6,7 +6,8 @@ export class ClientController {
     try {
       const search = typeof req.query.search === 'string' ? req.query.search : undefined;
       const onlyActive = req.query.actif === '1' || req.query.actif === 'true';
-      const data = ClientService.list({ search, onlyActive });
+      const orgId = req.organisationId ?? req.currentUser?.id_organisation ?? 1;
+      const data = ClientService.list({ search, onlyActive }, orgId);
       res.json({ data });
     } catch (error) {
       next(error);
@@ -16,7 +17,8 @@ export class ClientController {
   static getById(req: Request, res: Response, next: NextFunction): void {
     try {
       const id = Number(req.params.id);
-      const data = ClientService.getById(id);
+      const orgId = req.organisationId ?? req.currentUser?.id_organisation ?? 1;
+      const data = ClientService.getById(id, orgId);
       res.json({ data });
     } catch (error) {
       next(error);

@@ -325,18 +325,20 @@ export class TreasuryModel {
     );
   }
 
-  static listRecentBilletages(limit = 20): BilletageCloture[] {
+  static listRecentBilletages(limit = 20, idOrganisation = 1): BilletageCloture[] {
     const rows = db
       .prepare(
         `
         SELECT b.*, d.code_devise, d.symbole
         FROM BILLETAGE_CLOTURE b
+        JOIN CAISSE_SESSION s ON s.id_session = b.id_session
         JOIN DEVISE d ON d.id_devise = b.id_devise
+        WHERE s.id_organisation = ?
         ORDER BY b.created_at DESC, b.id_billetage DESC
         LIMIT ?
       `
       )
-      .all(limit) as RawBilletageRow[];
+      .all(idOrganisation, limit) as RawBilletageRow[];
 
     return rows.map(mapBilletage);
   }

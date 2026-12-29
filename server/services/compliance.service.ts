@@ -42,9 +42,12 @@ function estimateUsdValue(
 }
 
 export class ComplianceService {
-  static listAlerts(filters?: { statut?: string; limit?: number }): AlerteConformiteRecord[] {
+  static listAlerts(
+    filters?: { statut?: string; limit?: number },
+    idOrganisation = 1
+  ): AlerteConformiteRecord[] {
     ModuleService.assertModuleEnabled('alertes_conformite_aml', 'Alertes Conformité LBC/FT');
-    return ComplianceModel.list(filters);
+    return ComplianceModel.list(filters, idOrganisation);
   }
 
   static resolveAlert(
@@ -67,7 +70,8 @@ export class ComplianceService {
       );
     }
 
-    const existing = ComplianceModel.findById(id);
+    const orgId = actor.id_organisation ?? 1;
+    const existing = ComplianceModel.findById(id, orgId);
     if (!existing) {
       throw new AppError('Alerte de conformité introuvable.', 404);
     }
@@ -82,9 +86,16 @@ export class ComplianceService {
     }
 
     return db.transaction(() => {
-      const resolved = ComplianceModel.resolve(id, nextStatut, actor.nom_complet, note.slice(0, 300));
+      const resolved = ComplianceModel.resolve(
+        id,
+        nextStatut,
+        actor.nom_complet,
+        note.slice(0, 300),
+        orgId
+      );
 
       AuditModel.log({
+        id_organisation: orgId,
         id_utilisateur: actor.id_utilisateur,
         nom_utilisateur: actor.nom_complet,
         action: 'ALERTE_TRAITEE',
@@ -106,7 +117,8 @@ export class ComplianceService {
    */
   static evaluateTransaction(
     tx: TransactionRecord,
-    client?: ClientKycRecord
+    client?: ClientKycRecord,
+    idOrganisation = 1
   ): AlerteConformiteRecord[] {
     const created: AlerteConformiteRecord[] = [];
     const usdEq = estimateUsdValue(
@@ -123,6 +135,7 @@ export class ComplianceService {
     if (usdEq.gte(10000)) {
       created.push(
         ComplianceModel.create({
+          id_organisation: idOrganisation,
           type_alerte: 'SEUIL_MONTANT_ELEVE',
           severite: 'CRITIQUE',
           id_transaction: tx.id_transaction,
@@ -136,6 +149,7 @@ export class ComplianceService {
     } else if (usdEq.gte(5000)) {
       created.push(
         ComplianceModel.create({
+          id_organisation: idOrganisation,
           type_alerte: 'SEUIL_MONTANT_ELEVE',
           severite: 'ATTENTION',
           id_transaction: tx.id_transaction,
@@ -159,7 +173,8 @@ export class ComplianceService {
           JOIN TAUX_ECHANGE te ON te.id_taux = tr.id_taux
           JOIN DEVISE ds ON ds.id_devise = te.id_devise_source
           JOIN DEVISE dc ON dc.id_devise = te.id_devise_cible
-          WHERE date(tr.date_transaction) = date('now', 'localtime')
+          WHERE tr.id_organisation = ?
+            AND date(tr.date_transaction) = date('now', 'localtime')
             AND COALESCE(tr.statut, 'VALIDEE') = 'VALIDEE'
             AND (
               (? IS NOT NULL AND tr.id_client = ?)
@@ -167,7 +182,7 @@ export class ComplianceService {
             )
         `
         )
-        .all(tx.id_client, tx.id_client, tx.nom_client) as Array<{
+        .all(idOrganisation, tx.id_client, tx.id_client, tx.nom_client) as Array<{
         montant_source: number | string;
         montant_cible: number | string;
         code_source: string;
@@ -193,6 +208,7 @@ export class ComplianceService {
         if (cumul.gte(8000)) {
           created.push(
             ComplianceModel.create({
+              id_organisation: idOrganisation,
               type_alerte: 'FRACTIONNEMENT_24H',
               severite: cumul.gte(10000) ? 'CRITIQUE' : 'ATTENTION',
               id_transaction: tx.id_transaction,
@@ -217,6 +233,7 @@ export class ComplianceService {
       if (diffPct.gte(2)) {
         created.push(
           ComplianceModel.create({
+            id_organisation: idOrganisation,
             type_alerte: 'TAUX_DEROGATOIRE',
             severite: diffPct.gte(5) ? 'CRITIQUE' : 'ATTENTION',
             id_transaction: tx.id_transaction,
@@ -240,6 +257,7 @@ export class ComplianceService {
       if (client.date_expiration_piece < todayIso) {
         created.push(
           ComplianceModel.create({
+            id_organisation: idOrganisation,
             type_alerte: 'PIECE_EXPIREE',
             severite: 'ATTENTION',
             id_transaction: tx.id_transaction,

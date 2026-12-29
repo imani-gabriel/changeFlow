@@ -125,6 +125,7 @@ export interface AuthStatus {
   using_env_pin: boolean;
   pin_operateur_actif: boolean;
   mode_deploiement?: DeploymentMode;
+  whatsapp_otp_actif?: boolean;
   authenticated: boolean;
   user: ShopUser | null;
   organisation?: TenantContextSummary | null;
@@ -769,3 +770,41 @@ export interface AuditAdminEntry {
   created_at: string;
 }
 
+// Option 2 (Hybride 0 USD) : Quotas & suivi des emails automatiques (OTP & Sécurité)
+export type EmailType = 'OTP' | 'SECURITE' | 'SYSTEME' | 'AUTRE';
+export type EmailOption2Mode = 'ACTIF' | 'RESERVE' | 'INDISPONIBLE';
+export type EmailAlertLevel = 'OK' | 'PREVENTIF' | 'RESERVE_OTP' | 'ATTEINT';
+
+export interface EmailLogEntry {
+  id_email_log: number;
+  type_email: EmailType;
+  priorite: 'CRITIQUE' | 'STANDARD';
+  destinataire: string;
+  sujet: string;
+  id_organisation: number | null;
+  statut: 'ENVOYE' | 'PREVISUALISATION' | 'RESERVE_QUOTA' | 'ECHEC';
+  fournisseur: string;
+  erreur: string;
+  created_at: string;
+}
+
+export interface EmailQuotaStatus {
+  fournisseur: 'RESEND';
+  fournisseur_configure: boolean;
+  expediteur_masque: string;
+  mode_option2: EmailOption2Mode;
+  whatsapp_otp_actif: boolean;
+  whatsapp_otp_env_ready: boolean;
+  quota_mensuel: number;
+  quota_journalier: number;
+  seuil_alerte_pct: number;
+  seuil_reserve_otp_pct: number;
+  utilises_mois: number;
+  utilises_jour: number;
+  previsualisations_mois: number;
+  pct_mois: number;
+  pct_jour: number;
+  niveau_alerte: EmailAlertLevel;
+  repartition_types: Record<EmailType, { total: number; envoyes: number }>;
+  journaux_recents: EmailLogEntry[];
+}

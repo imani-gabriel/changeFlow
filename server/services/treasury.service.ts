@@ -43,18 +43,31 @@ export class TreasuryService {
       ? TreasuryModel.computeSessionBalances(referenceSession.id_session)
       : [];
 
-    const mouvementsRecents = TreasuryModel.listMouvements({
-      idSession: filters?.idSession ?? referenceSession?.id_session,
-      idDevise: filters?.idDevise,
-      limit: 80,
-    });
+    const sessions = TreasuryModel.listSessions(10, idOrganisation, effectiveAgency);
+    let scopedSessionId = referenceSession?.id_session;
+    if (filters?.idSession && Number.isInteger(filters.idSession) && filters.idSession > 0) {
+      const owned = sessions.some((s) => s.id_session === filters.idSession);
+      if (owned) {
+        scopedSessionId = filters.idSession;
+      } else {
+        throw new AppError('Session de caisse introuvable dans votre organisation.', 404);
+      }
+    }
+
+    const mouvementsRecents = scopedSessionId
+      ? TreasuryModel.listMouvements({
+          idSession: scopedSessionId,
+          idDevise: filters?.idDevise,
+          limit: 80,
+        })
+      : [];
 
     return {
       session_active: active,
-      dernieres_sessions: TreasuryModel.listSessions(10, idOrganisation, effectiveAgency),
+      dernieres_sessions: sessions,
       soldes,
       mouvements_recents: mouvementsRecents,
-      billetages_recents: TreasuryModel.listRecentBilletages(15),
+      billetages_recents: TreasuryModel.listRecentBilletages(15, idOrganisation),
     };
   }
 
@@ -146,6 +159,7 @@ export class TreasuryService {
       }
 
       AuditModel.log({
+        id_organisation: idOrganisation,
         id_utilisateur: actor.id_utilisateur,
         nom_utilisateur: actor.nom_complet,
         action: 'CAISSE_OUVERTE',
@@ -246,6 +260,7 @@ export class TreasuryService {
       });
 
       AuditModel.log({
+        id_organisation: idOrganisation,
         id_utilisateur: actor.id_utilisateur,
         nom_utilisateur: actor.nom_complet,
         action: `MOUVEMENT_${type}`,
@@ -331,6 +346,7 @@ export class TreasuryService {
       });
 
       AuditModel.log({
+        id_organisation: idOrganisation,
         id_utilisateur: actor.id_utilisateur,
         nom_utilisateur: actor.nom_complet,
         action: 'CAISSE_CLOTUREE',

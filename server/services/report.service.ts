@@ -44,7 +44,9 @@ export class ReportService {
       rateLookup.set(`${p.id_devise_source}-${p.id_devise_cible}`, new Decimal(p.taux_conversion));
     }
 
+    const idOrganisation = actor?.id_organisation ?? 1;
     const dayTxs = TransactionModel.findAll({
+      idOrganisation,
       dateDebut: dateRapport,
       dateFin: dateRapport,
     });
@@ -192,11 +194,11 @@ export class ReportService {
                COALESCE(SUM(CASE WHEN m.sens = 'ENTREE' THEN m.montant ELSE -m.montant END), 0) AS solde
         FROM MOUVEMENT_CAISSE m
         JOIN CAISSE_SESSION s ON s.id_session = m.id_session
-        WHERE s.date_jour = date(?)
+        WHERE s.id_organisation = ? AND s.date_jour = date(?)
         GROUP BY m.id_devise
       `
       )
-      .all(dateRapport) as Array<{ id_devise: number; solde: number | string }>;
+      .all(idOrganisation, dateRapport) as Array<{ id_devise: number; solde: number | string }>;
     const balanceMap = new Map<number, Decimal>();
     for (const r of balanceRows) {
       balanceMap.set(r.id_devise, new Decimal(r.solde));
@@ -208,11 +210,11 @@ export class ReportService {
         SELECT b.id_devise, COALESCE(SUM(b.ecart), 0) AS ecart_total
         FROM BILLETAGE_CLOTURE b
         JOIN CAISSE_SESSION s ON s.id_session = b.id_session
-        WHERE s.date_jour = date(?)
+        WHERE s.id_organisation = ? AND s.date_jour = date(?)
         GROUP BY b.id_devise
       `
       )
-      .all(dateRapport) as Array<{ id_devise: number; ecart_total: number | string }>;
+      .all(idOrganisation, dateRapport) as Array<{ id_devise: number; ecart_total: number | string }>;
     const ecartMap = new Map<number, Decimal>();
     for (const r of billetageRows) {
       ecartMap.set(r.id_devise, new Decimal(r.ecart_total));
@@ -220,9 +222,9 @@ export class ReportService {
 
     const closedSessionsRow = db
       .prepare(
-        `SELECT COUNT(*) AS total FROM CAISSE_SESSION WHERE date_jour = date(?) AND statut = 'CLOTUREE'`
+        `SELECT COUNT(*) AS total FROM CAISSE_SESSION WHERE id_organisation = ? AND date_jour = date(?) AND statut = 'CLOTUREE'`
       )
-      .get(dateRapport) as { total: number };
+      .get(idOrganisation, dateRapport) as { total: number };
 
     const par_devise: DeviseRapportZRow[] = Array.from(perDevise.values()).map((entry) => {
       const factorUsd = toUsdFactor(entry.id_devise, entry.code_devise);
@@ -255,6 +257,7 @@ export class ReportService {
 
     if (logExport && actor) {
       AuditModel.log({
+        id_organisation: idOrganisation,
         id_utilisateur: actor.id_utilisateur,
         nom_utilisateur: actor.nom_complet,
         action: 'RAPPORT_Z_EXPORTE',
@@ -274,7 +277,7 @@ export class ReportService {
       volume_usd_estime: totalVolumeUsd.toFixed(2),
       marge_brute_estimee_usd: totalMargeUsd.toFixed(2),
       total_frais_usd_estime: totalFraisUsd.toFixed(2),
-      alertes_ouvertes_jour: ComplianceModel.countOpenToday(dateRapport),
+      alertes_ouvertes_jour: ComplianceModel.countOpenToday(dateRapport, idOrganisation),
       sessions_cloturees_jour: closedSessionsRow.total,
       par_devise,
       par_caissier,

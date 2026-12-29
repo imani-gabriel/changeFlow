@@ -19,6 +19,8 @@ import type {
   DashboardSummary,
   DeclarationBccSummary,
   Devise,
+  EmailOption2Mode,
+  EmailQuotaStatus,
   GeneratedQrKeyPayload,
   MouvementCaisse,
   PaiementAbonnementRecord,
@@ -49,6 +51,8 @@ import type {
 
 // Jeton Bearer conservé uniquement en mémoire JavaScript (jamais dans localStorage/sessionStorage)
 let inMemoryToken: string | null = null;
+let sessionReplacedListener: ((message: string) => void) | null = null;
+let adminSessionReplacedListener: ((message: string) => void) | null = null;
 
 export function setAuthToken(token: string | null): void {
   inMemoryToken = token;
@@ -56,6 +60,32 @@ export function setAuthToken(token: string | null): void {
 
 export function getAuthToken(): string | null {
   return inMemoryToken;
+}
+
+export function onSessionReplaced(listener: ((message: string) => void) | null): void {
+  sessionReplacedListener = listener;
+}
+
+export function onAdminSessionReplaced(listener: ((message: string) => void) | null): void {
+  adminSessionReplacedListener = listener;
+}
+
+function handleUserSessionReplaced(res: Response, payload: { error?: string; code?: string }): void {
+  if (res.status === 401 && payload?.code === 'SESSION_REPLACED') {
+    inMemoryToken = null;
+    sessionReplacedListener?.(
+      payload.error || 'Votre compte a été ouvert sur un autre appareil. Cette session a été fermée.'
+    );
+  }
+}
+
+function handleAdminSessionReplaced(res: Response, payload: { error?: string; code?: string }): void {
+  if (res.status === 401 && payload?.code === 'SESSION_REPLACED') {
+    inMemoryAdminToken = null;
+    adminSessionReplacedListener?.(
+      payload.error || 'La console éditeur a été ouverte sur un autre appareil. Cette session a été fermée.'
+    );
+  }
 }
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -75,6 +105,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) {
+    handleUserSessionReplaced(res, payload);
     throw new Error(payload?.error || `Erreur serveur (${res.status})`);
   }
   return payload as T;
@@ -154,6 +185,8 @@ export const ApiService = {
     destinataire: string;
     expires_at: string;
     delivery_mode: 'PREVIEW' | 'PROVIDER';
+    reason?: string;
+    quota_alert_level?: string;
     preview_code?: string;
   }> {
     const res = await request<{
@@ -162,6 +195,8 @@ export const ApiService = {
         destinataire: string;
         expires_at: string;
         delivery_mode: 'PREVIEW' | 'PROVIDER';
+        reason?: string;
+        quota_alert_level?: string;
         preview_code?: string;
       };
     }>('/api/auth/signup/request-otp', {
@@ -391,6 +426,7 @@ export const ApiService = {
     const res = await fetch(`/api/transactions/${id}/pdf${qs}`, { headers });
     if (!res.ok) {
       const payload = await res.json().catch(() => ({}));
+      handleUserSessionReplaced(res, payload);
       throw new Error(payload?.error || `Impossible de générer le PDF (${res.status})`);
     }
     const blob = await res.blob();
@@ -565,6 +601,7 @@ export const ApiService = {
     const res = await fetch(`/api/reports/rapport-z/pdf${qs}`, { headers });
     if (!res.ok) {
       const payload = await res.json().catch(() => ({}));
+      handleUserSessionReplaced(res, payload);
       throw new Error(payload?.error || `Impossible de générer le Rapport Z PDF (${res.status})`);
     }
     const blob = await res.blob();
@@ -584,6 +621,7 @@ export const ApiService = {
     const res = await fetch('/api/backup/download', { headers });
     if (!res.ok) {
       const payload = await res.json().catch(() => ({}));
+      handleUserSessionReplaced(res, payload);
       throw new Error(payload?.error || `Échec de la sauvegarde (${res.status})`);
     }
     const disposition = res.headers.get('Content-Disposition') || '';
@@ -850,6 +888,7 @@ export const ApiService = {
     const res = await fetch(`/api/exports/bcc/csv${qs}`, { headers });
     if (!res.ok) {
       const payload = await res.json().catch(() => ({}));
+      handleUserSessionReplaced(res, payload);
       throw new Error(payload?.error || `Échec export CSV (${res.status})`);
     }
     const disposition = res.headers.get('Content-Disposition') || '';
@@ -876,6 +915,7 @@ export const ApiService = {
     const res = await fetch(`/api/exports/bcc/pdf${qs}`, { headers });
     if (!res.ok) {
       const payload = await res.json().catch(() => ({}));
+      handleUserSessionReplaced(res, payload);
       throw new Error(payload?.error || `Impossible de générer le PDF BCC (${res.status})`);
     }
     const blob = await res.blob();
@@ -897,6 +937,7 @@ async function adminRequest<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, { ...options, headers });
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) {
+    handleAdminSessionReplaced(res, payload);
     throw new Error(payload?.error || `Erreur console éditeur (${res.status})`);
   }
   return payload as T;
@@ -1058,9 +1099,30 @@ export const SuperAdminApiService = {
     });
     if (!res.ok) {
       const payload = await res.json().catch(() => ({}));
+      handleAdminSessionReplaced(res, payload);
       throw new Error(payload?.error || `Échec téléchargement (${res.status})`);
     }
     const blob = await res.blob();
     return URL.createObjectURL(blob);
+  },
+
+  async getEmailQuota(): Promise<EmailQuotaStatus> {
+    const res = await adminRequest<{ data: EmailQuotaStatus }>('/api/admin/email-quota');
+    return res.data;
+  },
+
+  async updateEmailQuota(input: {
+    quota_mensuel?: number;
+    quota_journalier?: number;
+    seuil_alerte_pct?: number;
+    seuil_reserve_otp_pct?: number;
+    mode_option2?: EmailOption2Mode;
+    whatsapp_otp_actif?: boolean;
+  }): Promise<EmailQuotaStatus> {
+    const res = await adminRequest<{ data: EmailQuotaStatus }>('/api/admin/email-quota', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+    return res.data;
   },
 };

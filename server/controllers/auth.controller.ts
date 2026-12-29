@@ -68,9 +68,9 @@ export class AuthController {
     }
   }
 
-  static requestSignupOtp(req: Request, res: Response, next: NextFunction): void {
+  static async requestSignupOtp(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const result = AuthService.requestSignupOtp({
+      const result = await AuthService.requestSignupOtp({
         canal: req.body?.canal,
         destinataire: req.body?.destinataire,
         email: req.body?.email,

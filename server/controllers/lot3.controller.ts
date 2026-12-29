@@ -90,9 +90,10 @@ export class Lot3Controller {
   }
 
   // Coffre-Fort & Réserves
-  static getVaultOverview(_req: Request, res: Response, next: NextFunction): void {
+  static getVaultOverview(req: Request, res: Response, next: NextFunction): void {
     try {
-      res.json({ data: VaultService.getOverview() });
+      const orgId = req.organisationId ?? req.currentUser?.id_organisation ?? 1;
+      res.json({ data: VaultService.getOverview(orgId) });
     } catch (error) {
       next(error);
     }

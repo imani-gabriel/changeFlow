@@ -56,11 +56,13 @@ export function exportTransactionsCsv(rows: TransactionRecord[]): void {
   ];
 
   const escapeCsv = (val: string | number) => {
-    const str = String(val ?? '');
-    if (str.includes(';') || str.includes('"') || str.includes('\n')) {
-      return `"${str.replace(/"/g, '""')}"`;
+    const raw = String(val ?? '');
+    const isPlainNumber = /^-?\d+(\.\d+)?$/.test(raw.trim());
+    const safe = !isPlainNumber && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    if (safe.includes(';') || safe.includes('"') || safe.includes('\n') || safe.includes('\r')) {
+      return `"${safe.replace(/"/g, '""')}"`;
     }
-    return str;
+    return safe;
   };
 
   const lines = [

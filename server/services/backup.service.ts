@@ -6,12 +6,14 @@ import db from '../config/database.ts';
 import { AuditModel } from '../models/audit.model.ts';
 import { UserModel } from '../models/user.model.ts';
 import { ModuleService } from './module.service.ts';
+import { OrganisationService } from './organisation.service.ts';
 import type { BackupInfo, ShopUser } from '../../src/types/exchange.ts';
+import { AppError } from '../utils/errors.ts';
 
 const DB_FILE_PATH = path.resolve(process.cwd(), 'database', 'bureau_change.sqlite');
 
 export class BackupService {
-  static getInfo(): BackupInfo {
+  static getInfo(idOrganisation?: number): BackupInfo {
     let dbSizeBytes = 0;
     try {
       const stat = fs.statSync(DB_FILE_PATH);
@@ -20,18 +22,40 @@ export class BackupService {
       dbSizeBytes = 0;
     }
 
-    const txCount = (
-      db.prepare('SELECT COUNT(*) AS c FROM "TRANSACTION"').get() as { c: number }
-    ).c;
-    const usersCount = (
-      db.prepare('SELECT COUNT(*) AS c FROM UTILISATEUR').get() as { c: number }
-    ).c;
-    const mvtsCount = (
-      db.prepare('SELECT COUNT(*) AS c FROM MOUVEMENT_CAISSE').get() as { c: number }
-    ).c;
+    const isTenantScoped = idOrganisation !== undefined;
+    const isSaasMode = OrganisationService.getDeploymentMode() === 'SAAS';
+
+    const txCount = isTenantScoped
+      ? (
+          db
+            .prepare('SELECT COUNT(*) AS c FROM "TRANSACTION" WHERE id_organisation = ?')
+            .get(idOrganisation) as { c: number }
+        ).c
+      : (db.prepare('SELECT COUNT(*) AS c FROM "TRANSACTION"').get() as { c: number }).c;
+
+    const usersCount = isTenantScoped
+      ? (
+          db
+            .prepare('SELECT COUNT(*) AS c FROM UTILISATEUR WHERE id_organisation = ?')
+            .get(idOrganisation) as { c: number }
+        ).c
+      : (db.prepare('SELECT COUNT(*) AS c FROM UTILISATEUR').get() as { c: number }).c;
+
+    const mvtsCount = isTenantScoped
+      ? (
+          db
+            .prepare(
+              `SELECT COUNT(*) AS c
+               FROM MOUVEMENT_CAISSE m
+               JOIN CAISSE_SESSION s ON s.id_session = m.id_session
+               WHERE s.id_organisation = ?`
+            )
+            .get(idOrganisation) as { c: number }
+        ).c
+      : (db.prepare('SELECT COUNT(*) AS c FROM MOUVEMENT_CAISSE').get() as { c: number }).c;
 
     return {
-      db_size_bytes: dbSizeBytes,
+      db_size_bytes: isTenantScoped && isSaasMode ? 0 : dbSizeBytes,
       transactions_count: txCount,
       users_count: usersCount,
       mouvements_count: mvtsCount,
@@ -41,6 +65,13 @@ export class BackupService {
   }
 
   static async createSafeSnapshot(actor: ShopUser): Promise<{ filename: string; buffer: Buffer }> {
+    if (OrganisationService.getDeploymentMode() === 'SAAS') {
+      throw new AppError(
+        'Export SQLite complet réservé à la console éditeur en mode SaaS multi-entreprises. Utilisez les exports CSV/PDF pour récupérer les données de votre bureau.',
+        403
+      );
+    }
+
     ModuleService.assertModuleEnabled('sauvegarde_bdd', 'Sauvegarde Base de Données');
 
     const now = new Date();
@@ -69,6 +100,7 @@ export class BackupService {
       UserModel.setShopConfig('last_backup_by', actor.nom_complet);
 
       AuditModel.log({
+        id_organisation: actor.id_organisation ?? 1,
         id_utilisateur: actor.id_utilisateur,
         nom_utilisateur: actor.nom_complet,
         action: 'SAUVEGARDE_BDD',

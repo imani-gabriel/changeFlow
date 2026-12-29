@@ -179,7 +179,11 @@ export class TransactionModel {
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const limitClause = filters.limit && filters.limit > 0 ? `LIMIT ${Math.floor(filters.limit)}` : '';
+    let limitClause = '';
+    if (filters.limit && Number.isFinite(filters.limit) && filters.limit > 0) {
+      limitClause = 'LIMIT ?';
+      params.push(Math.min(Math.max(1, Math.floor(filters.limit)), 1000));
+    }
 
     const rows = db
       .prepare(
@@ -190,55 +194,70 @@ export class TransactionModel {
     return rows.map(mapRow);
   }
 
-  static findTodayTransactions(): TransactionRecord[] {
+  static findTodayTransactions(idOrganisation = 1): TransactionRecord[] {
     const rows = db
       .prepare(
         `${BASE_SELECT}
-         WHERE date(tr.date_transaction) = date('now', 'localtime')
+         WHERE tr.id_organisation = ?
+           AND date(tr.date_transaction) = date('now', 'localtime')
            AND COALESCE(tr.statut, 'VALIDEE') = 'VALIDEE'
          ORDER BY tr.date_transaction DESC, tr.id_transaction DESC`
       )
-      .all() as RawTransactionRow[];
+      .all(idOrganisation) as RawTransactionRow[];
 
     return rows.map(mapRow);
   }
 
-  static findTodayByUser(idUtilisateur: number, nomComplet: string): TransactionRecord[] {
+  static findTodayByUser(
+    idUtilisateur: number,
+    nomComplet: string,
+    idOrganisation = 1
+  ): TransactionRecord[] {
     const rows = db
       .prepare(
         `${BASE_SELECT}
-         WHERE (tr.id_utilisateur = ? OR (tr.id_utilisateur IS NULL AND tr.nom_caissier = ?))
+         WHERE tr.id_organisation = ?
+           AND (tr.id_utilisateur = ? OR (tr.id_utilisateur IS NULL AND tr.nom_caissier = ?))
            AND date(tr.date_transaction) = date('now', 'localtime')
            AND COALESCE(tr.statut, 'VALIDEE') = 'VALIDEE'
          ORDER BY tr.date_transaction DESC`
       )
-      .all(idUtilisateur, nomComplet) as RawTransactionRow[];
+      .all(idOrganisation, idUtilisateur, nomComplet) as RawTransactionRow[];
 
     return rows.map(mapRow);
   }
 
-  static findLastDaysTransactions(days = 7): TransactionRecord[] {
+  static findLastDaysTransactions(days = 7, idOrganisation = 1): TransactionRecord[] {
+    const safeDays = Math.min(Math.max(1, Math.floor(days)), 365);
     const rows = db
       .prepare(
         `${BASE_SELECT}
-         WHERE date(tr.date_transaction) >= date('now', 'localtime', ?)
+         WHERE tr.id_organisation = ?
+           AND date(tr.date_transaction) >= date('now', 'localtime', ?)
            AND COALESCE(tr.statut, 'VALIDEE') = 'VALIDEE'
          ORDER BY tr.date_transaction ASC, tr.id_transaction ASC`
       )
-      .all(`-${days - 1} days`) as RawTransactionRow[];
+      .all(idOrganisation, `-${safeDays - 1} days`) as RawTransactionRow[];
 
     return rows.map(mapRow);
   }
 
-  static countAll(): number {
-    const row = db.prepare('SELECT COUNT(*) AS total FROM "TRANSACTION"').get() as { total: number };
+  static countAll(idOrganisation?: number): number {
+    const row =
+      idOrganisation !== undefined
+        ? (db
+            .prepare('SELECT COUNT(*) AS total FROM "TRANSACTION" WHERE id_organisation = ?')
+            .get(idOrganisation) as { total: number })
+        : (db.prepare('SELECT COUNT(*) AS total FROM "TRANSACTION"').get() as { total: number });
     return row.total;
   }
 
-  static countValid(): number {
+  static countValid(idOrganisation = 1): number {
     const row = db
-      .prepare(`SELECT COUNT(*) AS total FROM "TRANSACTION" WHERE COALESCE(statut, 'VALIDEE') = 'VALIDEE'`)
-      .get() as { total: number };
+      .prepare(
+        `SELECT COUNT(*) AS total FROM "TRANSACTION" WHERE id_organisation = ? AND COALESCE(statut, 'VALIDEE') = 'VALIDEE'`
+      )
+      .get(idOrganisation) as { total: number };
     return row.total;
   }
 
