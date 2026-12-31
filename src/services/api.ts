@@ -212,6 +212,7 @@ export const ApiService = {
     email: string;
     telephone: string;
     password: string;
+    password_confirmation?: string;
     plan_abonnement: SubscriptionPlan;
     cycle_facturation: BillingCycle;
     canal: 'email' | 'whatsapp';

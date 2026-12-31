@@ -19,6 +19,7 @@ import type {
   TenantContextSummary,
   UserRole,
 } from '../../src/types/exchange.ts';
+import { evaluatePasswordStrength } from '../../src/utils/passwordStrength.ts';
 import { AppError } from '../utils/errors.ts';
 
 function sha256Hex(raw: string): string {
@@ -73,6 +74,77 @@ function buildOwnerIdentifiant(email: string): string {
     candidate = `${local}.${attempt}`;
   }
   return candidate;
+}
+
+function toCodeSegment(raw: string, length: number): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, length);
+}
+
+function deriveBaseAgencyCode(ville: string, commune: string, nomAgence: string): string {
+  const citySeg = toCodeSegment(ville, 3);
+  const communeSeg = toCodeSegment(commune, 3);
+  if (citySeg.length >= 2 && communeSeg.length >= 2) {
+    return `${citySeg}-${communeSeg}`;
+  }
+  const single = toCodeSegment(ville || commune || nomAgence, 6);
+  return single.length >= 2 ? single : 'SIEGE';
+}
+
+function buildUniqueAgencyCode(rawCode: string): string {
+  const base =
+    rawCode
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 12) || 'SIEGE';
+  const normalizedBase = base.length >= 2 ? base : 'SIEGE';
+
+  const existsStmt = db.prepare(
+    'SELECT 1 FROM AGENCE WHERE UPPER(code_agence) = UPPER(?) LIMIT 1'
+  );
+  if (!existsStmt.get(normalizedBase)) {
+    return normalizedBase;
+  }
+
+  for (let attempt = 2; attempt <= 99; attempt += 1) {
+    const suffix = `-${attempt}`;
+    const candidate = `${normalizedBase.slice(0, 16 - suffix.length).replace(/-$/g, '')}${suffix}`;
+    if (!existsStmt.get(candidate)) {
+      return candidate;
+    }
+  }
+
+  for (let i = 0; i < 10; i += 1) {
+    const suffix = `-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const candidate = `${normalizedBase.slice(0, 16 - suffix.length).replace(/-$/g, '')}${suffix}`;
+    if (!existsStmt.get(candidate)) {
+      return candidate;
+    }
+  }
+
+  throw new AppError("Impossible d'attribuer un code d'agence unique. Veuillez réessayer.", 409);
+}
+
+function buildUniqueOrgCode(): string {
+  const existsStmt = db.prepare(
+    'SELECT 1 FROM ORGANISATION WHERE UPPER(code_org) = UPPER(?) LIMIT 1'
+  );
+  for (let i = 0; i < 10; i += 1) {
+    const candidate = `ORG-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    if (!existsStmt.get(candidate)) {
+      return candidate;
+    }
+  }
+  throw new AppError("Impossible de générer un code d'organisation unique.", 500);
 }
 
 function normalizeEmail(raw?: string): string {
@@ -488,6 +560,7 @@ export class AuthService {
     email?: string;
     telephone?: string;
     password?: string;
+    password_confirmation?: string;
     plan_abonnement?: string;
     cycle_facturation?: string;
     canal?: string;
@@ -522,14 +595,10 @@ export class AuthService {
     const otpCode = String(input.otp_code || '').trim();
 
     const nomAgence = String(input.nom_agence || nomEnseigne || 'Agence Principale').trim();
-    const rawCodeAgence = String(input.code_agence || 'SIEGE')
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9-]/g, '')
-      .slice(0, 12);
-    const codeAgence = rawCodeAgence.length >= 2 ? rawCodeAgence : 'SIEGE';
     const ville = String(input.ville || 'Kinshasa').trim() || 'Kinshasa';
     const commune = String(input.commune || 'Gombe').trim() || 'Gombe';
+    const providedCodeAgence = String(input.code_agence || '').trim();
+    const rawCodeAgence = providedCodeAgence || deriveBaseAgencyCode(ville, commune, nomAgence);
 
     if (nomEnseigne.length < 2) {
       throw new AppError("Indiquez le nom commercial de votre bureau de change.", 400);
@@ -543,8 +612,17 @@ export class AuthService {
     if (telephone.replace(/\D/g, '').length < 9) {
       throw new AppError('Indiquez un numéro de téléphone RDC valide.', 400);
     }
-    if (password.length < 8) {
-      throw new AppError('Le mot de passe propriétaire doit contenir au moins 8 caractères.', 400);
+    if (!evaluatePasswordStrength(password).isValid) {
+      throw new AppError(
+        'Le mot de passe doit contenir au moins 8 caractères, une majuscule, une minuscule, un chiffre et un caractère spécial.',
+        400
+      );
+    }
+    if (
+      input.password_confirmation !== undefined &&
+      String(input.password_confirmation) !== password
+    ) {
+      throw new AppError('Les mots de passe ne correspondent pas.', 400);
     }
     if (!/^\d{6}$/.test(otpCode)) {
       throw new AppError('Saisissez le code de vérification OTP à 6 chiffres.', 400);
@@ -560,20 +638,26 @@ export class AuthService {
       throw new AppError('Un compte existe déjà avec cette adresse email.', 409);
     }
 
-    const otpValid = OrganisationModel.verifyAndConsumeOtp(destinataire, sha256Hex(otpCode));
-    if (!otpValid) {
-      throw new AppError(
-        'Code OTP invalide, expiré ou déjà utilisé. Demandez un nouveau code.',
-        401
-      );
-    }
-
     const passwordHash = hashPinScrypt(password);
-    const codeOrg = `ORG-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const livePlan = PlanModel.findByCode(planRaw);
     const maxShops = livePlan ? livePlan.max_shops : SAAS_PLAN_QUOTAS[planRaw].max_shops;
 
     const runSignup = db.transaction(() => {
+      if (OrganisationModel.findByEmail(email)) {
+        throw new AppError('Un compte existe déjà avec cette adresse email.', 409);
+      }
+
+      const otpValid = OrganisationModel.verifyAndConsumeOtp(destinataire, sha256Hex(otpCode));
+      if (!otpValid) {
+        throw new AppError(
+          'Code OTP invalide, expiré ou déjà utilisé. Demandez un nouveau code.',
+          401
+        );
+      }
+
+      const codeOrg = buildUniqueOrgCode();
+      const codeAgence = buildUniqueAgencyCode(rawCodeAgence);
+
       const org = OrganisationModel.createOrganisation({
         code_org: codeOrg,
         nom_enseigne: nomEnseigne,
@@ -645,6 +729,21 @@ export class AuthService {
       };
     });
 
-    return runSignup();
+    try {
+      return runSignup();
+    } catch (error) {
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        (error as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE'
+      ) {
+        throw new AppError(
+          'Un conflit de doublon est survenu lors de la création. Veuillez réessayer.',
+          409
+        );
+      }
+      throw error;
+    }
   }
 }
